@@ -39,7 +39,7 @@ function GridCard({ gallery, onGroupClick }) {
       {/* Cover */}
       <div className="relative" style={{ paddingTop: '140%' }}>
         <img
-          src={thumb ? getThumbUrl(gid) : FALLBACK_IMAGE}
+          src={getThumbUrl(thumb)}
           alt={displayTitle}
           onError={(e) => { e.target.onerror = null; e.target.src = FALLBACK_IMAGE; }}
           className="absolute inset-0 w-full h-full object-contain bg-zinc-950"
@@ -137,7 +137,7 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
       {/* Thumbnail */}
       <a {...rowLinkProps} className="pressable shrink-0">
         <img
-          src={thumb ? getThumbUrl(gid) : FALLBACK_IMAGE}
+          src={getThumbUrl(thumb)}
           alt={title}
           onError={(e) => { e.target.onerror = null; e.target.src = FALLBACK_IMAGE; }}
           width={140}

@@ -44,12 +44,13 @@ services:
       RATE_INTERVAL: ${RATE_INTERVAL:-1.0}
       THUMB_RATE_INTERVAL: ${THUMB_RATE_INTERVAL:-0.5}
       THUMB_WORKERS: ${THUMB_WORKERS:-1}
-      THUMB_DIR: /data/thumbs
+      R2_ENDPOINT: ${R2_ENDPOINT}
+      R2_BUCKET: ${R2_BUCKET}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY}
       PROXY_URL: ${PROXY_URL:-}
     ports:
       - "6060:6060"   # pprof — curl http://<host>:6060/debug/pprof/goroutine?debug=2
-    volumes:
-      - /opt/eh-stash/thumbs:/data/thumbs
     restart: unless-stopped
 
   api:
@@ -62,13 +63,10 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL}
       TAG_BLACKLIST: ${TAG_BLACKLIST}
-      THUMB_DIR: /data/thumbs
       EX_COOKIES: ${EX_COOKIES:-}
       EX_BASE_URL: ${EX_BASE_URL:-https://exhentai.org}
       MIHOMO_API: ${MIHOMO_API:-}
       PROXY_URL: ${PROXY_URL:-}
-    volumes:
-      - /opt/eh-stash/thumbs:/data/thumbs
     restart: unless-stopped
 
   frontend:
@@ -77,26 +75,4 @@ services:
       - api
     ports:
       - "4173:4173"   # 宿主 4173 → 容器内 vite preview 4173
-    restart: unless-stopped
-
-  pi-sync:
-    image: ${REGISTRY_URL:-192.168.0.110:5000}/eh-stash-pi-sync:${PI_SYNC_TAG:-latest}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports:
-      - "8097:8097"   # /healthz — liveness probe for Uptime Kuma + deploy verify
-    environment:
-      PI_DSN: ${DATABASE_URL}
-      R2_ENDPOINT: ${R2_ENDPOINT}
-      R2_BUCKET: ${R2_BUCKET}
-      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID}
-      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY}
-      THUMB_DIR: /data/thumbs
-      SYNC_CADENCE_SEC: ${SYNC_CADENCE_SEC:-300}
-      SYNC_HEARTBEAT_SEC: ${SYNC_HEARTBEAT_SEC:-60}
-      SYNC_CHUNK_ROT: ${SYNC_CHUNK_ROT:-5000}
-      SYNC_OUTBOX_BATCH: ${SYNC_OUTBOX_BATCH:-500}
-    volumes:
-      - /opt/eh-stash/thumbs:/data/thumbs
     restart: unless-stopped

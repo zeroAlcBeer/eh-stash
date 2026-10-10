@@ -27,12 +27,16 @@ export const CATEGORY_STYLES = {
 export const FALLBACK_IMAGE = `data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='280' viewBox='0 0 200 280'><rect width='200' height='280' fill='%2327272a'/><text x='100' y='145' font-family='sans-serif' font-size='13' fill='%2352525b' text-anchor='middle'>No Cover</text></svg>`;
 
 // Thumbnail URL resolver.
-// VITE_THUMB_BASE_URL set: thumbs served from the R2 CDN (pi-sync uploads
-// them and deletes the local copies — R2 is the source of truth).
-// Unset: thumbs served from the same-origin API at /v1/thumbs/{gid}.
-const THUMB_BASE = (import.meta.env.VITE_THUMB_BASE_URL || '').replace(/\/$/, '');
+// The scraped cover URL points at s.exhentai.org, which 403s without the
+// account cookies. ehgt.org serves the same paths publicly, so the browser
+// hotlinks it directly. Other hosts are returned unchanged.
+const EX_THUMB_ORIGIN = 'https://s.exhentai.org/';
+const PUBLIC_THUMB_ORIGIN = 'https://ehgt.org/';
 
-export function getThumbUrl(gid) {
-  if (!THUMB_BASE) return `/v1/thumbs/${gid}`;
-  return `${THUMB_BASE}/${gid}`;
+export function getThumbUrl(thumb) {
+  if (!thumb) return FALLBACK_IMAGE;
+  if (thumb.startsWith(EX_THUMB_ORIGIN)) {
+    return PUBLIC_THUMB_ORIGIN + thumb.slice(EX_THUMB_ORIGIN.length);
+  }
+  return thumb;
 }

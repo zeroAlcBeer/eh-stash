@@ -4,22 +4,21 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/client"
-	"github.com/zeroAlcBeer/eh-stash/scraper-go/config"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/db"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/ratelimit"
+	"github.com/zeroAlcBeer/eh-stash/scraper-go/thumbstore"
 )
 
 const (
-	thumbIdleSleep = 30 * time.Second
+	thumbIdleSleep  = 30 * time.Second
 	thumbMaxRetries = 10
 )
 
-// RunThumbWorker continuously downloads thumbnails from the queue.
+// RunThumbWorker continuously downloads thumbnails from the queue and uploads
+// each one straight to R2; an item is marked done only after the PUT succeeds.
 // Signal-driven: blocks on notifyCh when queue is empty.
 // Safe to run multiple instances concurrently — claim uses FOR UPDATE SKIP LOCKED.
 // workerID is logged for traceability across parallel workers.
@@ -28,17 +27,11 @@ func RunThumbWorker(
 	workerID int,
 	database *db.DB,
 	httpClient *client.Client,
-	cfg *config.Config,
+	store *thumbstore.R2,
 	limiter *ratelimit.SimpleLimiter,
 	notifyCh <-chan struct{},
 ) {
 	slog.Info("[THUMB] thumb worker started", "worker_id", workerID)
-
-	// Ensure thumb directory exists (each worker idempotently — no harm)
-	if err := os.MkdirAll(cfg.ThumbDir, 0755); err != nil {
-		slog.Error("[THUMB] create thumb dir failed", "worker_id", workerID, "error", err)
-		return
-	}
 
 	for {
 		select {
@@ -84,9 +77,11 @@ func RunThumbWorker(
 
 		switch {
 		case statusCode == 200:
-			path := filepath.Join(cfg.ThumbDir, fmt.Sprintf("%d", item.GID))
-			if err := os.WriteFile(path, data, 0644); err != nil {
-				slog.Error(fmt.Sprintf("[THUMB] gid=%d write failed", item.GID), "worker_id", workerID, "error", err)
+			putCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			err := store.Put(putCtx, item.GID, data)
+			cancel()
+			if err != nil {
+				slog.Error(fmt.Sprintf("[THUMB] gid=%d R2 upload failed", item.GID), "worker_id", workerID, "error", err)
 				database.MarkThumbFailed(ctx, item.ID, thumbMaxRetries)
 				continue
 			}

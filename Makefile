@@ -16,15 +16,12 @@ COMPOSE ?= docker compose
 API_SERVICE     := api
 SCRAPER_SERVICE := scraper
 FRONTEND_SERVICE := frontend
-PI_SYNC_SERVICE := pi-sync
 # postgres uses official image — NAS pulls it directly, no build/push needed
-# pi-sync is built standalone (not in docker-compose.yaml — Pi-only service)
 
 # Registry image names
 API_IMAGE      := eh-stash-api
 SCRAPER_IMAGE  := eh-stash-scraper
 FRONTEND_IMAGE := eh-stash-frontend
-PI_SYNC_IMAGE  := eh-stash-pi-sync
 
 # Tag
 TAG ?= latest
@@ -39,18 +36,15 @@ PROJECT_NAME := $(shell basename $(CURDIR))
 LOCAL_API_IMAGE      := $(PROJECT_NAME)-$(API_SERVICE)
 LOCAL_SCRAPER_IMAGE  := $(PROJECT_NAME)-$(SCRAPER_SERVICE)
 LOCAL_FRONTEND_IMAGE := $(PROJECT_NAME)-$(FRONTEND_SERVICE)
-LOCAL_PI_SYNC_IMAGE  := $(PROJECT_NAME)-$(PI_SYNC_SERVICE)
 
 
 # --- Local Development ---
 .PHONY: build up down restart logs logs-api logs-scraper logs-frontend dev-rebuild
 
-# Build all custom images (api, scraper, frontend, pi-sync)
+# Build all custom images (api, scraper, frontend)
 build:
 	@echo "--> Building Docker images..."
 	$(COMPOSE) build
-	@echo "--> Building pi-sync image (standalone)..."
-	docker build -t $(LOCAL_PI_SYNC_IMAGE):latest ./pi-sync
 
 # Start all services in detached mode
 up:
@@ -88,7 +82,7 @@ logs-frontend:
 
 # --- Deployment to NAS Registry ---
 .PHONY: tag push release-component release-api release-scraper release-frontend
-.PHONY: release-pi-sync release-all release-sha image-sha verify-remote diagnose
+.PHONY: release-all release-sha image-sha verify-remote diagnose
 
 # Tag freshly built images for the private registry (uses TAG variable, defaults to :latest)
 tag: build
@@ -96,7 +90,6 @@ tag: build
 	docker tag $(LOCAL_API_IMAGE):latest      $(REGISTRY_URL)/$(API_IMAGE):$(TAG)
 	docker tag $(LOCAL_SCRAPER_IMAGE):latest  $(REGISTRY_URL)/$(SCRAPER_IMAGE):$(TAG)
 	docker tag $(LOCAL_FRONTEND_IMAGE):latest $(REGISTRY_URL)/$(FRONTEND_IMAGE):$(TAG)
-	docker tag $(LOCAL_PI_SYNC_IMAGE):latest  $(REGISTRY_URL)/$(PI_SYNC_IMAGE):$(TAG)
 
 # Push tagged images to the private registry (uses TAG variable)
 push:
@@ -104,10 +97,9 @@ push:
 	docker push $(REGISTRY_URL)/$(API_IMAGE):$(TAG)
 	docker push $(REGISTRY_URL)/$(SCRAPER_IMAGE):$(TAG)
 	docker push $(REGISTRY_URL)/$(FRONTEND_IMAGE):$(TAG)
-	docker push $(REGISTRY_URL)/$(PI_SYNC_IMAGE):$(TAG)
 
 # Build and publish one independently deployable component. Prefer one of the
-# release-{api,scraper,frontend,pi-sync} aliases instead of calling this target
+# release-{api,scraper,frontend} aliases instead of calling this target
 # directly.
 release-component:
 	@if [ -z "$(GIT_SHA)" ]; then echo "Error: not in a git repo"; exit 1; fi
@@ -126,9 +118,6 @@ release-component:
 		frontend) \
 			LOCAL="$(LOCAL_FRONTEND_IMAGE)"; REMOTE="$(FRONTEND_IMAGE)"; \
 			$(COMPOSE) build $(FRONTEND_SERVICE) ;; \
-		pi-sync) \
-			LOCAL="$(LOCAL_PI_SYNC_IMAGE)"; REMOTE="$(PI_SYNC_IMAGE)"; \
-			docker build -t "$$LOCAL:latest" ./pi-sync ;; \
 		*) echo "Error: unsupported COMPONENT=$(COMPONENT)"; exit 1 ;; \
 	esac; \
 	echo "--> Publishing $$REMOTE @ $(GIT_SHA)"; \
@@ -146,19 +135,16 @@ release-scraper:
 release-frontend:
 	@$(MAKE) release-component COMPONENT=frontend --no-print-directory
 
-release-pi-sync:
-	@$(MAKE) release-component COMPONENT=pi-sync --no-print-directory
-
 # Full release remains available for changes that intentionally affect every
 # service. release-sha is kept as a backwards-compatible alias.
-release-all: release-api release-scraper release-frontend release-pi-sync
+release-all: release-api release-scraper release-frontend
 
 release-sha: release-all
 
-# Print local repo digests (manifest SHAs from registry) for all 4 images.
+# Print local repo digests (manifest SHAs from registry) for all 3 images.
 # Useful to verify what `make release-sha` will push, or what's currently pushed.
 image-sha:
-	@for img in $(API_IMAGE) $(SCRAPER_IMAGE) $(FRONTEND_IMAGE) $(PI_SYNC_IMAGE); do \
+	@for img in $(API_IMAGE) $(SCRAPER_IMAGE) $(FRONTEND_IMAGE); do \
 		DIGEST=$$(docker inspect $(REGISTRY_URL)/$$img:$(TAG) --format '{{range .RepoDigests}}{{println .}}{{end}}' 2>/dev/null \
 			| grep "^$(REGISTRY_URL)/$$img@" | head -1); \
 		if [ -n "$$DIGEST" ]; then \
@@ -171,7 +157,7 @@ image-sha:
 # Query the private registry directly for the current :$(TAG) manifest digest of each image.
 # Compare with `image-sha` to detect stale local builds.
 verify-remote:
-	@for img in $(API_IMAGE) $(SCRAPER_IMAGE) $(FRONTEND_IMAGE) $(PI_SYNC_IMAGE); do \
+	@for img in $(API_IMAGE) $(SCRAPER_IMAGE) $(FRONTEND_IMAGE); do \
 		DIGEST=$$(curl -sSI -H "Accept: application/vnd.docker.distribution.manifest.v2+json" \
 			http://$(REGISTRY_URL)/v2/$$img/manifests/$(TAG) \
 			| awk 'tolower($$1) == "docker-content-digest:" { print $$2 }' | tr -d '\r'); \
@@ -197,7 +183,7 @@ help:
 	@echo "Usage: make [target]"
 	@echo ""
 	@echo "Local Development:"
-	@echo "  build                Build Docker images (api, scraper, frontend, pi-sync)"
+	@echo "  build                Build Docker images (api, scraper, frontend)"
 	@echo "  up                   Start all services in detached mode"
 	@echo "  down                 Stop and remove containers (data preserved)"
 	@echo "  restart              down + up"
@@ -211,20 +197,18 @@ help:
 	@echo "  release-api          build + publish API only"
 	@echo "  release-scraper      build + publish Scraper only"
 	@echo "  release-frontend     build + publish Frontend only"
-	@echo "  release-pi-sync      build + publish pi-sync only"
-	@echo "  release-all          publish all four components"
+	@echo "  release-all          publish all three components"
 	@echo "  release-sha          backwards-compatible alias for release-all"
 	@echo "  tag                  build + tag for :$(TAG) (low-level, no push)"
 	@echo "  push                 push :$(TAG) (low-level, no build)"
-	@echo "  image-sha            print local repo digests for all 4 images"
+	@echo "  image-sha            print local repo digests for all 3 images"
 	@echo "  verify-remote        query registry for current :$(TAG) manifest digests"
 	@echo "  diagnose             local + remote side by side"
 	@echo ""
-	@echo "Pi deployment flow (example: pi-sync) — full runbook in docs/ci-deploy.md:"
-	@echo "  local:  make release-pi-sync"
-	@echo "  on pi:  edit /opt/stacks/ehstash/.env  →  PI_SYNC_TAG=<sha>"
-	@echo "          docker compose pull pi-sync && docker compose up -d pi-sync"
-	@echo "  note:   frontend builds bake VITE_THUMB_BASE_URL — set it before release-frontend"
+	@echo "Pi deployment flow (example: scraper) — full runbook in docs/ci-deploy.md:"
+	@echo "  local:  make release-scraper"
+	@echo "  on pi:  edit /opt/stacks/ehstash/.env  →  SCRAPER_TAG=<sha>"
+	@echo "          docker compose pull scraper && docker compose up -d scraper"
 	@echo ""
 	@echo "Variables (override on command line or in Makefile.local):"
 	@echo "  REGISTRY_URL          (default: 192.168.0.110:5000)"

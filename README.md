@@ -3,11 +3,10 @@
 A self-hosted ExHentai metadata index: Go scraper + FastAPI backend +
 React frontend, running on a Raspberry Pi.
 
-Thumbnails are stored on Cloudflare R2 and served straight from the CDN
-(`VITE_THUMB_BASE_URL` baked into the frontend build); `pi-sync` uploads
-new thumbs and deletes the local copies — R2 is the source of truth.
-The retired public mirror (ehstash.com: Cloudflare Worker + Neon) was
-removed; only the R2 thumb pipeline remains.
+Covers are hotlinked from `ehgt.org`, which serves the same paths as the
+cookie-gated `s.exhentai.org` publicly. The scraper's thumb worker also
+uploads every downloaded cover to a Cloudflare R2 bucket as an archive;
+nothing reads that bucket at runtime.
 
 ## Repository layout
 
@@ -16,7 +15,6 @@ eh-stash/
 ├── frontend/          # React + Vite SPA
 ├── api/               # Python FastAPI backend
 ├── scraper-go/        # Go scraper
-├── pi-sync/           # Python Pi → R2 thumbnail sync worker
 ├── migrations/        # PostgreSQL schema migrations
 ├── docs/              # Architecture notes and design docs
 ├── docker-compose.yaml

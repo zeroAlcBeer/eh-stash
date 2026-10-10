@@ -1,10 +1,9 @@
 # PR + master-push checks. GitHub-hosted runners only — free for a public
 # repo, and fork PRs never see secrets (none are used here anyway).
 #
-# The two Python services connect to their database at import time
-# (api/db.py builds a pool; pi-sync reads required env at module load), so
-# CI installs deps and byte-compiles rather than importing — a syntax/deps
-# gate that never needs a live DB.
+# The API connects to its database at import time (api/db.py builds a
+# pool), so CI installs deps and byte-compiles rather than importing — a
+# syntax/deps gate that never needs a live DB.
 name: CI
 
 on:
@@ -34,12 +33,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: api — install deps + byte-compile
         working-directory: api
-        run: |
-          uv venv
-          uv pip install --python .venv -r requirements.txt
-          .venv/bin/python -m compileall -q .
-      - name: pi-sync — install deps + byte-compile
-        working-directory: pi-sync
         run: |
           uv venv
           uv pip install --python .venv -r requirements.txt

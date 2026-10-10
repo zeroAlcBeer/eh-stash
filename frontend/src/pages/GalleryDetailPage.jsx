@@ -184,7 +184,7 @@ export default function GalleryDetailPage() {
         <aside>
           <div className="sticky top-16 overflow-hidden rounded-2xl border border-white/10 bg-zinc-900 shadow-2xl shadow-black/20">
             <img
-              src={gallery.thumb ? getThumbUrl(gallery.gid) : FALLBACK_IMAGE}
+              src={getThumbUrl(gallery.thumb)}
               alt={displayTitle}
               onError={(event) => { event.currentTarget.onerror = null; event.currentTarget.src = FALLBACK_IMAGE; }}
               className="aspect-[5/7] w-full bg-zinc-950 object-contain"

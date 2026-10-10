@@ -15,6 +15,7 @@ import (
 
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/db"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/task"
+	"github.com/zeroAlcBeer/eh-stash/scraper-go/thumbstore"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/worker"
 )
 
@@ -176,16 +177,21 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 		slog.Info("[THUMB] reset stale processing items", "count", n)
 	}
 
-	thumbWorkers := s.cfg.ThumbWorkers
-	if thumbWorkers < 1 {
-		thumbWorkers = 1
+	// Thumbs only exist to be archived on R2; without credentials (local dev)
+	// the queue simply stays pending.
+	thumbWorkers := 0
+	if s.cfg.R2.Configured() {
+		thumbWorkers = max(s.cfg.ThumbWorkers, 1)
+	} else {
+		slog.Warn("[THUMB] R2 not configured, thumb workers disabled")
 	}
 	done := make(chan struct{}, thumbWorkers+2)
 
+	store := thumbstore.NewR2(s.cfg.R2)
 	for i := 0; i < thumbWorkers; i++ {
 		workerID := i + 1
 		go func() {
-			worker.RunThumbWorker(workerCtx, workerID, s.db, s.client, s.cfg, s.thumbLimiter, s.signals.ThumbNotify)
+			worker.RunThumbWorker(workerCtx, workerID, s.db, s.client, store, s.thumbLimiter, s.signals.ThumbNotify)
 			done <- struct{}{}
 		}()
 	}

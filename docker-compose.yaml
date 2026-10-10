@@ -27,8 +27,6 @@ services:
         condition: service_healthy
     env_file: .env
     restart: unless-stopped
-    volumes:
-      - thumbs_data:/data/thumbs
 
   api:
     build: ./api
@@ -41,13 +39,10 @@ services:
     restart: unless-stopped
     volumes:
       - ./api:/app
-      - thumbs_data:/data/thumbs
 
   frontend:
     build:
       context: ./frontend
-      args:
-        VITE_THUMB_BASE_URL: ${VITE_THUMB_BASE_URL:-}
     depends_on:
       - api
     ports:
@@ -59,4 +54,3 @@ services:
 
 volumes:
   postgres_data:
-  thumbs_data:
