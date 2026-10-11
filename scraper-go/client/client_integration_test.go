@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/config"
+	"github.com/zeroAlcBeer/eh-stash/scraper-go/egress"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/ratelimit"
 )
 
@@ -27,20 +28,29 @@ func loadTestConfig(t *testing.T) *config.Config {
 	return cfg
 }
 
-func TestValidateAccess(t *testing.T) {
-	cfg := loadTestConfig(t)
-	limiter := ratelimit.New(time.Duration(cfg.RateInterval*float64(time.Second)), time.Duration(cfg.BanCooldown*float64(time.Second)))
-
-	c, err := New(cfg, limiter)
+// newTestClient wires the client the same way main.go does: shared limiter
+// plus an egress manager on the configured proxy.
+func newTestClient(t *testing.T, cfg *config.Config) *Client {
+	t.Helper()
+	limiter := ratelimit.New(
+		time.Duration(cfg.RateInterval*float64(time.Second)),
+		time.Duration(cfg.BanCooldown*float64(time.Second)),
+	)
+	c, err := New(cfg, limiter, egress.New(egress.Config{ProxyURL: cfg.ProxyURL}))
 	if err != nil {
 		t.Fatalf("New client: %v", err)
 	}
+	return c
+}
+
+func TestValidateAccess(t *testing.T) {
+	cfg := loadTestConfig(t)
+	c := newTestClient(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	err = c.ValidateAccess(ctx)
-	if err != nil {
+	if err := c.ValidateAccess(ctx); err != nil {
 		t.Fatalf("ValidateAccess failed: %v", err)
 	}
 	t.Log("ValidateAccess passed — ExHentai accessible with uTLS")
@@ -48,12 +58,7 @@ func TestValidateAccess(t *testing.T) {
 
 func TestFetchListPage(t *testing.T) {
 	cfg := loadTestConfig(t)
-	limiter := ratelimit.New(time.Duration(cfg.RateInterval*float64(time.Second)), time.Duration(cfg.BanCooldown*float64(time.Second)))
-
-	c, err := New(cfg, limiter)
-	if err != nil {
-		t.Fatalf("New client: %v", err)
-	}
+	c := newTestClient(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -80,12 +85,7 @@ func TestFetchListPage(t *testing.T) {
 
 func TestFetchDetailPage(t *testing.T) {
 	cfg := loadTestConfig(t)
-	limiter := ratelimit.New(time.Duration(cfg.RateInterval*float64(time.Second)), time.Duration(cfg.BanCooldown*float64(time.Second)))
-
-	c, err := New(cfg, limiter)
-	if err != nil {
-		t.Fatalf("New client: %v", err)
-	}
+	c := newTestClient(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

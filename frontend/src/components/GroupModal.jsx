@@ -1,4 +1,4 @@
-import React, { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
 import { X, Star, Heart, FileText, Globe, Calendar, ChevronRight, HardDrive, Download } from 'lucide-react';
 import { fetchGalleryGroup } from '../api';
 import { CATEGORY_STYLES, getThumbUrl, getExUrl, LINK_TARGET } from '../shared/gallery';

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo, useId } from 'react';
+import { useState, useRef, useMemo, useId } from 'react';
 import { Search, X, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { t } from '../shared/i18n';
 

@@ -23,6 +23,9 @@ jobs:
         with:
           go-version-file: scraper-go/go.mod
       - run: go vet ./...
+      # Integration tests need live credentials and never run in CI, but
+      # they must keep compiling.
+      - run: go vet -tags integration ./...
       - run: go build ./...
       - run: go test ./...
 
@@ -55,6 +58,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      # `lint` is NOT gated: the repo ships no ESLint config, so `pnpm run
-      # lint` currently errors out. Add it here once a config lands.
+      - run: pnpm run lint
+      - run: pnpm test
       - run: pnpm run build

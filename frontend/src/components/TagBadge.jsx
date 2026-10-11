@@ -1,4 +1,3 @@
-import React from 'react';
 
 const NS_COLORS = {
     language: 'bg-rose-900/60 text-rose-300 ring-rose-500/30',

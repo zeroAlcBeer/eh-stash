@@ -30,14 +30,6 @@ export function createTask(data) {
   });
 }
 
-function updateTask(id, data) {
-  return request(`/tasks/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-  });
-}
-
 export function startTask(id) {
   return request(`/tasks/${id}/start`, {
     method: 'POST',

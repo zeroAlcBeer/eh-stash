@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useRef, useEffect, useMemo, useReducer } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo, useReducer } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { LayoutGrid, LayoutList, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Loader2, AlertCircle, Heart, Star, MessageCircle, Calendar, ChevronDown, Languages, Sparkles } from 'lucide-react';
@@ -281,7 +281,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const toggleViewMode = () => {
     const next = viewMode === 'grid' ? 'list' : 'grid';
     setViewMode(next);
-    try { localStorage.setItem('viewMode', next); } catch { }
+    try { localStorage.setItem('viewMode', next); } catch { /* storage unavailable: keep in-memory mode */ }
   };
 
   const rawItems = data?.items || [];

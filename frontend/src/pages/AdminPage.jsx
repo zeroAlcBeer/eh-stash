@@ -1275,7 +1275,7 @@ function SimilarityDistributionPanel() {
           {/* Histogram */}
           <div className="relative" aria-label={t('admin.sim.histogram')}>
             <div className="flex items-end gap-px h-32">
-              {dist.buckets.map((b, i) => {
+              {dist.buckets.map((b) => {
                 const pct = b.count > 0 ? Math.log(b.count + 1) / Math.log(maxCount + 1) : 0;
                 const aboveThreshold = b.min >= threshold;
                 const partial = b.min < threshold && b.max > threshold;

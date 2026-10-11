@@ -9,20 +9,11 @@ import (
 	"time"
 
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/parser"
-	"github.com/zeroAlcBeer/eh-stash/scraper-go/ratelimit"
 )
 
 func TestE2EListAndParse(t *testing.T) {
 	cfg := loadTestConfig(t)
-	limiter := ratelimit.New(
-		time.Duration(cfg.RateInterval*float64(time.Second)),
-		time.Duration(cfg.BanCooldown*float64(time.Second)),
-	)
-
-	c, err := New(cfg, limiter)
-	if err != nil {
-		t.Fatalf("New client: %v", err)
-	}
+	c := newTestClient(t, cfg)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()

@@ -11,7 +11,7 @@ One workflow under `.github/workflows/`:
 
 | Workflow | Runner | Trigger | Job |
 |---|---|---|---|
-| `ci.yml` | GitHub-hosted | every PR + push to `master` | scraper (`go vet/build/test`), python (deps + byte-compile for api), frontend (`pnpm build`) |
+| `ci.yml` | GitHub-hosted | every PR + push to `master` | scraper (`go vet` incl. `-tags integration`, `build`, `test`), python (deps + byte-compile for api), frontend (`pnpm lint/test/build`) |
 
 Deploys are **manual** (§3) — there is no deploy workflow. The previous
 `deploy.yml` ran on a self-hosted Pi runner that was lost in a disk

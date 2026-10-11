@@ -1,4 +1,3 @@
-import React from 'react';
 import { Link } from 'react-router-dom';
 import { Star, Heart, MessageCircle, FileText, Globe, User, Calendar, Layers, HardDrive, Download, Info } from 'lucide-react';
 import TagBadge from './TagBadge';

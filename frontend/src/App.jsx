@@ -1,4 +1,3 @@
-import React from 'react';
 import GalleryPage from './pages/GalleryPage';
 import FavoritesPage from './pages/FavoritesPage';
 import RecommendedPage from './pages/RecommendedPage';
