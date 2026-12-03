@@ -23,10 +23,9 @@ import {
 import { fetchGallery, fetchGalleryComments } from '../api';
 import GroupModal from '../components/GroupModal';
 import TagBadge from '../components/TagBadge';
-import { CATEGORY_STYLES, FALLBACK_IMAGE, getExUrl, getThumbUrl, LINK_TARGET } from '../shared/gallery';
+import { CATEGORY_STYLES, FALLBACK_IMAGE, getExUrl, getThumbUrl, LINK_TARGET, tagNamespaces } from '../shared/gallery';
 import { t, formatDate, formatDateTime } from '../shared/i18n';
 
-const NS_ORDER = ['artist', 'group', 'parody', 'character', 'female', 'male', 'language', 'misc'];
 
 function Metric({ icon: Icon, label, value, tone = 'text-gray-100', hint }) {
   return (
@@ -113,13 +112,7 @@ export default function GalleryDetailPage() {
     return () => { document.title = previous; };
   }, [displayTitle, gallery]);
 
-  const tagNamespaces = useMemo(() => {
-    const tagMap = gallery?.tags || {};
-    return [
-      ...NS_ORDER.filter((ns) => tagMap[ns]?.length),
-      ...Object.keys(tagMap).filter((ns) => !NS_ORDER.includes(ns) && tagMap[ns]?.length),
-    ];
-  }, [gallery?.tags]);
+  const namespaces = useMemo(() => tagNamespaces(gallery?.tags), [gallery?.tags]);
 
   const handleBack = () => {
     if (window.history.length > 1) navigate(-1);
@@ -228,11 +221,11 @@ export default function GalleryDetailPage() {
             <Metric icon={Download} label={t('detail.torrents')} value={gallery.torrent_count?.toLocaleString()} />
           </section>
 
-          {tagNamespaces.length > 0 && (
+          {namespaces.length > 0 && (
             <section className="mb-8">
               <h2 className="mb-3 text-sm font-semibold text-white">{t('detail.tags')}</h2>
               <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
-                {tagNamespaces.map((namespace) => (
+                {namespaces.map((namespace) => (
                   <div key={namespace} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2">
                     <span className="pt-1 text-right text-xs text-gray-600">{namespace}</span>
                     <div className="flex flex-wrap gap-1.5">

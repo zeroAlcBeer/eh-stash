@@ -417,7 +417,11 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
       <PaginationBar page={page} totalPages={totalPages || 1} onPageChange={handlePageChange} />
 
       {groupModalGallery && (
-        <GroupModal gallery={groupModalGallery} onClose={() => setGroupModalGallery(null)} />
+        <GroupModal
+          gallery={groupModalGallery}
+          onClose={() => setGroupModalGallery(null)}
+          translate={showTranslation ? translate : undefined}
+        />
       )}
     </div>
   );

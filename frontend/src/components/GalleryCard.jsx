@@ -1,10 +1,8 @@
 import { Link } from 'react-router-dom';
 import { Star, Heart, MessageCircle, FileText, Globe, User, Calendar, Layers, HardDrive, Download, Info } from 'lucide-react';
-import TagBadge from './TagBadge';
+import GalleryTags from './GalleryTags';
 import { getExUrl, LINK_TARGET, CATEGORY_STYLES, FALLBACK_IMAGE, getThumbUrl } from '../shared/gallery';
 import { t, formatDate } from '../shared/i18n';
-
-const NS_ORDER = ['artist', 'group', 'parody', 'character', 'female', 'male', 'language', 'misc'];
 
 // A plain click on a gallery link (cover or title) always opens the
 // versions modal (one row for a single version), the same in grid and list
@@ -137,12 +135,6 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
 
   const date = formatDate(posted_at);
 
-  const tagMap = tags || {};
-  const nsKeys = [
-    ...NS_ORDER.filter((ns) => tagMap[ns]?.length),
-    ...Object.keys(tagMap).filter((ns) => !NS_ORDER.includes(ns) && tagMap[ns]?.length),
-  ];
-
   return (
     <div className={`flex gap-3 rounded-lg bg-zinc-900 ring-1 ring-white/5 hover:ring-white/10 transition-[box-shadow,opacity] p-2.5 ${gallery.is_expunged ? 'opacity-40 hover:opacity-70' : ''}`}>
       {/* Thumbnail */}
@@ -236,32 +228,7 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
           )}
         </div>
 
-        {/* Tags – grouped by namespace */}
-        {nsKeys.length > 0 && (
-          <div className="flex flex-col gap-0.5">
-            {nsKeys.map((ns) => (
-              <div key={ns} className="flex items-start gap-1.5">
-                {/* Namespace label */}
-                <span className="shrink-0 text-xs text-gray-600 w-[3.5rem] text-right leading-[1.6rem] select-none">
-                  {ns}
-                </span>
-                {/* Tags for this namespace */}
-                <div className="flex flex-wrap gap-1">
-                  {(tagMap[ns] || []).map((v) => (
-                    <TagBadge
-                      key={`${ns}:${v}`}
-                      namespace={ns}
-                      value={v}
-                      translation={translate ? translate(v) : undefined}
-                      showNs={false}
-                      onClick={() => onTagSearch?.(`${ns}:${v}`)}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <GalleryTags tags={tags} translate={translate} onTagSearch={onTagSearch} />
       </div>
     </div>
   );

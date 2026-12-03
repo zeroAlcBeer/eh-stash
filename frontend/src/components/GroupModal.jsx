@@ -3,6 +3,7 @@ import { X, Star, Heart, FileText, Globe, Calendar, ChevronRight, HardDrive, Dow
 import { fetchGalleryGroup } from '../api';
 import { CATEGORY_STYLES, getThumbUrl, getExUrl, LINK_TARGET } from '../shared/gallery';
 import { t, formatDate } from '../shared/i18n';
+import GalleryTags from './GalleryTags';
 
 function reducer(state, action) {
   switch (action.type) {
@@ -19,7 +20,8 @@ function reducer(state, action) {
 
 // `gallery` is the one that was clicked. A single version (no group, or a
 // group of one) is rendered from it directly; only real groups are fetched.
-export default function GroupModal({ gallery, onClose }) {
+// Only the clicked version's tags are shown, once, below the version list.
+export default function GroupModal({ gallery, onClose, translate }) {
   const dialogRef = useRef(null);
   const groupId = gallery.group_count > 1 ? gallery.group_id : null;
   const [state, dispatch] = useReducer(
@@ -76,14 +78,15 @@ export default function GroupModal({ gallery, onClose }) {
           const date = formatDate(g.posted_at);
           const displayTitle = g.title_jpn || g.title;
 
-          // Consistent with the cards: clicks go straight to ExHentai.
+          // Clicks go straight to ExHentai. The clicked version, whose tags
+          // are shown below, is outlined.
           return (
             <a
               key={g.gid}
               href={getExUrl(g.gid, g.token)}
               target={LINK_TARGET}
               rel="noopener noreferrer"
-              className="pressable flex gap-3 rounded-lg bg-zinc-800 ring-1 ring-white/5 hover:ring-amber-400/60 transition-shadow p-2.5"
+              className={`pressable flex gap-3 rounded-lg bg-zinc-800 ring-1 hover:ring-amber-400/60 transition-shadow p-2.5 ${g.gid === gallery.gid && galleries.length > 1 ? 'ring-amber-400/40' : 'ring-white/5'}`}
             >
               {/* Thumbnail */}
               <img
@@ -142,6 +145,13 @@ export default function GroupModal({ gallery, onClose }) {
           );
         })}
       </div>
+
+      {/* Tags of the clicked version */}
+      {gallery.tags && Object.keys(gallery.tags).length > 0 && (
+        <div className="border-t border-white/10 p-3">
+          <GalleryTags tags={gallery.tags} translate={translate} />
+        </div>
+      )}
     </dialog>
   );
 }
