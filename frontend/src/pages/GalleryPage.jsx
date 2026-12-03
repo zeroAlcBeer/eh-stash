@@ -234,7 +234,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
 
   const [viewMode, setViewMode] = useState(getInitialViewMode);
   const [showTranslation, setShowTranslation] = useState(false);
-  const [groupModalId, setGroupModalId] = useState(null);
+  const [groupModalGallery, setGroupModalGallery] = useState(null);
   const { translate } = useTagTranslation(showTranslation);
 
   // Sync state → URL
@@ -402,13 +402,13 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
         viewMode === 'grid' ? (
           <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-6 gap-3">
             {items.map((gallery) => (
-              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="grid" onGroupClick={setGroupModalId} />
+              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="grid" onGroupClick={setGroupModalGallery} />
             ))}
           </div>
         ) : (
           <div className="flex flex-col gap-2">
             {items.map((gallery) => (
-              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} translate={showTranslation ? translate : undefined} onGroupClick={setGroupModalId} />
+              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} translate={showTranslation ? translate : undefined} onGroupClick={setGroupModalGallery} />
             ))}
           </div>
         )
@@ -416,8 +416,16 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
 
       <PaginationBar page={page} totalPages={totalPages || 1} onPageChange={handlePageChange} />
 
-      {groupModalId && (
-        <GroupModal groupId={groupModalId} onClose={() => setGroupModalId(null)} />
+      {groupModalGallery && (
+        <GroupModal
+          gallery={groupModalGallery}
+          onClose={() => setGroupModalGallery(null)}
+          translate={showTranslation ? translate : undefined}
+          onTagSearch={(tag) => {
+            setGroupModalGallery(null);
+            handleTagSearch(tag);
+          }}
+        />
       )}
     </div>
   );

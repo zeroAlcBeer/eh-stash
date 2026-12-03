@@ -151,30 +151,37 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
           {/* Tag search */}
           <div className="flex flex-col gap-1 flex-1 min-w-[160px]">
             <label htmlFor="filter-tag-input" className="text-xs font-medium text-gray-500 uppercase tracking-wider">Tag</label>
-            {/* Selected tag pills */}
-            {tags.length > 0 && (
-              <div className="flex flex-wrap gap-1 mb-1">
+            <div className="relative">
+              {/* Selected tags sit inside the field, before the caret; the
+                  row heights match SelectField so the bar stays aligned. */}
+              <div
+                onMouseDown={(e) => {
+                  // Clicking blank space in the field focuses the input.
+                  if (e.target === e.currentTarget) {
+                    e.preventDefault();
+                    tagInputRef.current?.focus();
+                  }
+                }}
+                className="relative flex flex-wrap items-center gap-1 pl-8 pr-7 py-1.5 rounded-lg bg-white/5 border border-white/10 cursor-text
+                           focus-within:ring-2 focus-within:ring-blue-500/40 focus-within:border-blue-500/40 transition-all"
+              >
+                <Search size={13} className="absolute left-2.5 top-2.5 text-gray-500 pointer-events-none" aria-hidden="true" />
                 {tags.map((tagVal) => (
                   <span
                     key={tagVal}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 text-xs border border-blue-500/30"
+                    className="inline-flex items-center gap-0.5 pl-1.5 pr-0.5 rounded bg-blue-500/20 text-blue-300 text-xs leading-[18px] border border-blue-500/30 cursor-default"
                   >
                     {tagVal}
                     <button
                       type="button"
                       onClick={() => removeTag(tagVal)}
-                      className="p-0.5 hover:text-white transition-colors rounded"
+                      className="hover:text-white transition-colors rounded"
                       aria-label={t('filter.removeTag', { tag: tagVal })}
                     >
                       <X size={12} />
                     </button>
                   </span>
                 ))}
-              </div>
-            )}
-            <div className="relative">
-              <div className="relative flex items-center">
-                <Search size={13} className="absolute left-2.5 text-gray-500 pointer-events-none" aria-hidden="true" />
                 <input
                   ref={tagInputRef}
                   id="filter-tag-input"
@@ -199,6 +206,12 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
                     }, 100);
                   }}
                   onKeyDown={(e) => {
+                    if (e.key === 'Backspace' && tagInput === '' && tags.length > 0) {
+                      e.preventDefault();
+                      removeTag(tags[tags.length - 1]);
+                      return;
+                    }
+
                     if (e.key === 'Escape') {
                       setShowSuggestions(false);
                       setActiveSuggestion(-1);
@@ -233,15 +246,15 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
                       commitTag();
                     }
                   }}
-                  placeholder="female:solo"
-                  className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm
-                             placeholder-gray-600 focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500/40 transition-all"
+                  placeholder={tags.length ? '' : 'female:solo'}
+                  className="flex-1 min-w-[6rem] p-0 bg-transparent border-0 text-white text-sm leading-5
+                             placeholder-gray-600 focus:outline-none"
                 />
                 {tagInput && (
                   <button
                     type="button"
                     onClick={clearTag}
-                    className="absolute right-1.5 p-1 text-gray-500 hover:text-white transition-colors rounded"
+                    className="absolute right-1.5 top-1.5 p-1 text-gray-500 hover:text-white transition-colors rounded"
                     aria-label={t('filter.clearSearch')}
                   >
                     <X size={13} />

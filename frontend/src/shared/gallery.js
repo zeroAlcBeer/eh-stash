@@ -40,3 +40,15 @@ export function getThumbUrl(thumb) {
   }
   return thumb;
 }
+
+// Tag namespaces in display order: the known ones first, then any others
+// in their original order; empty namespaces are dropped.
+const NS_ORDER = ['artist', 'group', 'parody', 'character', 'female', 'male', 'language', 'misc'];
+
+export function tagNamespaces(tagMap) {
+  const map = tagMap || {};
+  return [
+    ...NS_ORDER.filter((ns) => map[ns]?.length),
+    ...Object.keys(map).filter((ns) => !NS_ORDER.includes(ns) && map[ns]?.length),
+  ];
+}

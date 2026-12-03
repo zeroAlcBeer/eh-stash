@@ -1,10 +1,20 @@
 import { Link } from 'react-router-dom';
 import { Star, Heart, MessageCircle, FileText, Globe, User, Calendar, Layers, HardDrive, Download, Info } from 'lucide-react';
-import TagBadge from './TagBadge';
+import GalleryTags from './GalleryTags';
 import { getExUrl, LINK_TARGET, CATEGORY_STYLES, FALLBACK_IMAGE, getThumbUrl } from '../shared/gallery';
 import { t, formatDate } from '../shared/i18n';
 
-const NS_ORDER = ['artist', 'group', 'parody', 'character', 'female', 'male', 'language', 'misc'];
+// A plain click on a gallery link (cover or title) always opens the
+// versions modal (one row for a single version), the same in grid and list
+// mode, so tags are one click away; modified or middle clicks keep the
+// native link to ExHentai.
+function versionsClickHandler(gallery, onGroupClick) {
+  return (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onGroupClick?.(gallery);
+  };
+}
 
 // ─── Grid Card ────────────────────────────────────────────────────────────────
 
@@ -16,14 +26,9 @@ function GridCard({ gallery, onGroupClick }) {
   const hasGroup = gallery.group_count > 1;
   const date = formatDate(posted_at);
 
-  // One click jumps straight to ExHentai (grouped → versions modal); the
-  // corner button below carries the on-site detail page.
-  const handleClick = (e) => {
-    if (hasGroup) {
-      e.preventDefault();
-      onGroupClick?.(gallery.group_id);
-    }
-  };
+  // The whole card is the cover link; the corner button below carries the
+  // on-site detail page.
+  const handleClick = versionsClickHandler(gallery, onGroupClick);
 
   return (
     <article className={`group relative flex flex-col rounded-lg overflow-hidden bg-zinc-900 transition-[box-shadow,opacity] duration-150 ${gallery.is_expunged ? 'opacity-40 hover:opacity-70 ' : ''}${gallery.is_favorited ? 'ring-2 ring-rose-500/70 hover:ring-rose-400' : 'ring-1 ring-white/5 hover:ring-amber-400/60'}`}>
@@ -92,7 +97,7 @@ function GridCard({ gallery, onGroupClick }) {
       {hasGroup && (
         <button
           type="button"
-          onClick={() => onGroupClick?.(gallery.group_id)}
+          onClick={() => onGroupClick?.(gallery)}
           className="pressable absolute bottom-[3.15rem] left-1.5 z-10 flex items-center gap-0.5 rounded bg-amber-500/90 px-1.5 py-0.5 text-xs font-bold text-white shadow-lg shadow-black/20 hover:bg-amber-400"
           aria-label={t('card.viewVersions', { count: gallery.group_count })}
         >
@@ -119,17 +124,16 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
   const exUrl = getExUrl(gid, token);
   const catStyle = CATEGORY_STYLES[category] || CATEGORY_STYLES['Misc'];
 
-  // Same as GridCard: clicks go straight to ExHentai; the corner button
-  // carries the on-site detail page.
-  const rowLinkProps = { href: exUrl, target: LINK_TARGET, rel: 'noopener noreferrer' };
+  // Cover and title open the versions modal like the grid card; the corner
+  // button carries the on-site detail page.
+  const rowLinkProps = {
+    href: exUrl,
+    target: LINK_TARGET,
+    rel: 'noopener noreferrer',
+    onClick: versionsClickHandler(gallery, onGroupClick),
+  };
 
   const date = formatDate(posted_at);
-
-  const tagMap = tags || {};
-  const nsKeys = [
-    ...NS_ORDER.filter((ns) => tagMap[ns]?.length),
-    ...Object.keys(tagMap).filter((ns) => !NS_ORDER.includes(ns) && tagMap[ns]?.length),
-  ];
 
   return (
     <div className={`flex gap-3 rounded-lg bg-zinc-900 ring-1 ring-white/5 hover:ring-white/10 transition-[box-shadow,opacity] p-2.5 ${gallery.is_expunged ? 'opacity-40 hover:opacity-70' : ''}`}>
@@ -215,7 +219,7 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
           {gallery.group_count > 1 && (
             <button
               type="button"
-              onClick={(e) => { e.stopPropagation(); onGroupClick?.(gallery.group_id); }}
+              onClick={(e) => { e.stopPropagation(); onGroupClick?.(gallery); }}
               className="flex items-center gap-0.5 text-amber-400 hover:text-amber-300 cursor-pointer"
               aria-label={t('card.viewVersions', { count: gallery.group_count })}
             >
@@ -224,32 +228,7 @@ function ListRow({ gallery, onTagSearch, translate, onGroupClick }) {
           )}
         </div>
 
-        {/* Tags – grouped by namespace */}
-        {nsKeys.length > 0 && (
-          <div className="flex flex-col gap-0.5">
-            {nsKeys.map((ns) => (
-              <div key={ns} className="flex items-start gap-1.5">
-                {/* Namespace label */}
-                <span className="shrink-0 text-xs text-gray-600 w-[3.5rem] text-right leading-[1.6rem] select-none">
-                  {ns}
-                </span>
-                {/* Tags for this namespace */}
-                <div className="flex flex-wrap gap-1">
-                  {(tagMap[ns] || []).map((v) => (
-                    <TagBadge
-                      key={`${ns}:${v}`}
-                      namespace={ns}
-                      value={v}
-                      translation={translate ? translate(v) : undefined}
-                      showNs={false}
-                      onClick={() => onTagSearch?.(`${ns}:${v}`)}
-                    />
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        <GalleryTags tags={tags} translate={translate} onTagSearch={onTagSearch} />
       </div>
     </div>
   );

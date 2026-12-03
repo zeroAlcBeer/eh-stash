@@ -23,10 +23,9 @@ import {
 import { fetchGallery, fetchGalleryComments } from '../api';
 import GroupModal from '../components/GroupModal';
 import TagBadge from '../components/TagBadge';
-import { CATEGORY_STYLES, FALLBACK_IMAGE, getExUrl, getThumbUrl, LINK_TARGET } from '../shared/gallery';
+import { CATEGORY_STYLES, FALLBACK_IMAGE, getExUrl, getThumbUrl, LINK_TARGET, tagNamespaces } from '../shared/gallery';
 import { t, formatDate, formatDateTime } from '../shared/i18n';
 
-const NS_ORDER = ['artist', 'group', 'parody', 'character', 'female', 'male', 'language', 'misc'];
 
 function Metric({ icon: Icon, label, value, tone = 'text-gray-100', hint }) {
   return (
@@ -86,7 +85,7 @@ export default function GalleryDetailPage() {
   const { gid: rawGid } = useParams();
   const gid = Number(rawGid);
   const navigate = useNavigate();
-  const [groupModalId, setGroupModalId] = useState(null);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
 
   const galleryQuery = useQuery({
     queryKey: ['gallery', gid],
@@ -113,21 +112,15 @@ export default function GalleryDetailPage() {
     return () => { document.title = previous; };
   }, [displayTitle, gallery]);
 
-  const tagNamespaces = useMemo(() => {
-    const tagMap = gallery?.tags || {};
-    return [
-      ...NS_ORDER.filter((ns) => tagMap[ns]?.length),
-      ...Object.keys(tagMap).filter((ns) => !NS_ORDER.includes(ns) && tagMap[ns]?.length),
-    ];
-  }, [gallery?.tags]);
+  const namespaces = useMemo(() => tagNamespaces(gallery?.tags), [gallery?.tags]);
 
   const handleBack = () => {
     if (window.history.length > 1) navigate(-1);
     else navigate('/');
   };
 
-  const handleTag = (namespace, value) => {
-    const params = new URLSearchParams({ tags: `${namespace}:${value}` });
+  const handleTag = (tag) => {
+    const params = new URLSearchParams({ tags: tag });
     navigate(`/?${params.toString()}`);
   };
 
@@ -205,7 +198,7 @@ export default function GalleryDetailPage() {
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className={`rounded-md px-2 py-1 text-xs font-bold text-white ${categoryClass}`}>{gallery.category}</span>
               {gallery.group_count > 1 && (
-                <button type="button" onClick={() => setGroupModalId(gallery.group_id)} className="pressable flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/15">
+                <button type="button" onClick={() => setGroupModalOpen(true)} className="pressable flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/15">
                   <Layers3 size={12} />{t('detail.versions', { count: gallery.group_count })}
                 </button>
               )}
@@ -228,16 +221,16 @@ export default function GalleryDetailPage() {
             <Metric icon={Download} label={t('detail.torrents')} value={gallery.torrent_count?.toLocaleString()} />
           </section>
 
-          {tagNamespaces.length > 0 && (
+          {namespaces.length > 0 && (
             <section className="mb-8">
               <h2 className="mb-3 text-sm font-semibold text-white">{t('detail.tags')}</h2>
               <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
-                {tagNamespaces.map((namespace) => (
+                {namespaces.map((namespace) => (
                   <div key={namespace} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2">
                     <span className="pt-1 text-right text-xs text-gray-600">{namespace}</span>
                     <div className="flex flex-wrap gap-1.5">
                       {gallery.tags[namespace].map((value) => (
-                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} showNs={false} onClick={() => handleTag(namespace, value)} />
+                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} showNs={false} onClick={() => handleTag(`${namespace}:${value}`)} />
                       ))}
                     </div>
                   </div>
@@ -271,7 +264,7 @@ export default function GalleryDetailPage() {
         </main>
       </div>
 
-      {groupModalId && <GroupModal groupId={groupModalId} onClose={() => setGroupModalId(null)} />}
+      {groupModalOpen && <GroupModal gallery={gallery} onClose={() => setGroupModalOpen(false)} onTagSearch={handleTag} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FALLBACK_IMAGE, getThumbUrl } from './gallery.js';
+import { FALLBACK_IMAGE, getThumbUrl, tagNamespaces } from './gallery.js';
 
 test('getThumbUrl rewrites the cookie-gated ExHentai host to ehgt.org', () => {
   assert.equal(
@@ -18,4 +18,12 @@ test('getThumbUrl leaves other hosts unchanged and falls back when empty', () =>
   assert.equal(getThumbUrl(other), other);
   assert.equal(getThumbUrl(null), FALLBACK_IMAGE);
   assert.equal(getThumbUrl(''), FALLBACK_IMAGE);
+});
+
+test('tagNamespaces puts known namespaces first and drops empty ones', () => {
+  assert.deepEqual(
+    tagNamespaces({ misc: ['x'], other: ['y'], female: ['solo'], artist: ['a'], male: [], cosplayer: ['c'] }),
+    ['artist', 'female', 'misc', 'other', 'cosplayer'],
+  );
+  assert.deepEqual(tagNamespaces(null), []);
 });
