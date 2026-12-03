@@ -4,8 +4,6 @@ import { fetchGalleryGroup } from '../api';
 import { CATEGORY_STYLES, getThumbUrl, getExUrl, LINK_TARGET } from '../shared/gallery';
 import { t, formatDate } from '../shared/i18n';
 
-const initialState = { galleries: [], loading: true };
-
 function reducer(state, action) {
   switch (action.type) {
     case 'load':
@@ -19,9 +17,15 @@ function reducer(state, action) {
   }
 }
 
-export default function GroupModal({ groupId, onClose }) {
+// `gallery` is the one that was clicked. A single version (no group, or a
+// group of one) is rendered from it directly; only real groups are fetched.
+export default function GroupModal({ gallery, onClose }) {
   const dialogRef = useRef(null);
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const groupId = gallery.group_count > 1 ? gallery.group_id : null;
+  const [state, dispatch] = useReducer(
+    reducer,
+    groupId ? { galleries: [], loading: true } : { galleries: [gallery], loading: false },
+  );
   const { galleries, loading } = state;
 
   useEffect(() => {

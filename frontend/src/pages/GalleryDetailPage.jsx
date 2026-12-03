@@ -86,7 +86,7 @@ export default function GalleryDetailPage() {
   const { gid: rawGid } = useParams();
   const gid = Number(rawGid);
   const navigate = useNavigate();
-  const [groupModalId, setGroupModalId] = useState(null);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
 
   const galleryQuery = useQuery({
     queryKey: ['gallery', gid],
@@ -205,7 +205,7 @@ export default function GalleryDetailPage() {
             <div className="mb-3 flex flex-wrap items-center gap-2">
               <span className={`rounded-md px-2 py-1 text-xs font-bold text-white ${categoryClass}`}>{gallery.category}</span>
               {gallery.group_count > 1 && (
-                <button type="button" onClick={() => setGroupModalId(gallery.group_id)} className="pressable flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/15">
+                <button type="button" onClick={() => setGroupModalOpen(true)} className="pressable flex items-center gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1 text-xs text-amber-300 hover:bg-amber-500/15">
                   <Layers3 size={12} />{t('detail.versions', { count: gallery.group_count })}
                 </button>
               )}
@@ -271,7 +271,7 @@ export default function GalleryDetailPage() {
         </main>
       </div>
 
-      {groupModalId && <GroupModal groupId={groupModalId} onClose={() => setGroupModalId(null)} />}
+      {groupModalOpen && <GroupModal gallery={gallery} onClose={() => setGroupModalOpen(false)} />}
     </div>
   );
 }
