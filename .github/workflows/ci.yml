@@ -36,8 +36,11 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: api — install deps + byte-compile
         working-directory: api
+        # Pin the interpreter to api/Dockerfile's base image; an unpinned
+        # venv follows the runner's newest Python, for which the pinned
+        # pydantic-core has no wheel and fails to build from source.
         run: |
-          uv venv
+          uv venv --python 3.11
           uv pip install --python .venv -r requirements.txt
           .venv/bin/python -m compileall -q .
 
