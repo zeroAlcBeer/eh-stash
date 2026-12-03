@@ -421,6 +421,10 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
           gallery={groupModalGallery}
           onClose={() => setGroupModalGallery(null)}
           translate={showTranslation ? translate : undefined}
+          onTagSearch={(tag) => {
+            setGroupModalGallery(null);
+            handleTagSearch(tag);
+          }}
         />
       )}
     </div>

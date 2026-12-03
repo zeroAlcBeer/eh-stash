@@ -119,8 +119,8 @@ export default function GalleryDetailPage() {
     else navigate('/');
   };
 
-  const handleTag = (namespace, value) => {
-    const params = new URLSearchParams({ tags: `${namespace}:${value}` });
+  const handleTag = (tag) => {
+    const params = new URLSearchParams({ tags: tag });
     navigate(`/?${params.toString()}`);
   };
 
@@ -230,7 +230,7 @@ export default function GalleryDetailPage() {
                     <span className="pt-1 text-right text-xs text-gray-600">{namespace}</span>
                     <div className="flex flex-wrap gap-1.5">
                       {gallery.tags[namespace].map((value) => (
-                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} showNs={false} onClick={() => handleTag(namespace, value)} />
+                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} showNs={false} onClick={() => handleTag(`${namespace}:${value}`)} />
                       ))}
                     </div>
                   </div>
@@ -264,7 +264,7 @@ export default function GalleryDetailPage() {
         </main>
       </div>
 
-      {groupModalOpen && <GroupModal gallery={gallery} onClose={() => setGroupModalOpen(false)} />}
+      {groupModalOpen && <GroupModal gallery={gallery} onClose={() => setGroupModalOpen(false)} onTagSearch={handleTag} />}
     </div>
   );
 }
