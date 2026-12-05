@@ -34,6 +34,11 @@ services:
 
   scraper:
     image: ${REGISTRY_URL:-192.168.0.110:5000}/eh-stash-scraper:${SCRAPER_TAG:-latest}
+    labels:
+      doctor.expect: >-
+        Incremental gallery crawl. The Mixed-incre task keeps logging "[INCR ] item new ok"
+        and "item refresh ok"; refresh-detail-backfill logs "[RFRSH] round complete".
+        "[EMBED] idle" is normal.
     depends_on:
       postgres:
         condition: service_healthy
