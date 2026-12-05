@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from routers import admin, galleries, proxy, stats
+from routers import admin, galleries, proxy, stats, tags
 from proxy_controller import start_worker
 
 app = FastAPI(title="EH-Stash API")
@@ -17,6 +17,7 @@ app.include_router(galleries.router)
 app.include_router(stats.router)
 app.include_router(admin.router)
 app.include_router(proxy.router)
+app.include_router(tags.router)
 
 
 @app.on_event("startup")

@@ -8,6 +8,12 @@ cookie-gated `s.exhentai.org` publicly. The scraper's thumb worker also
 uploads every downloaded cover to a Cloudflare R2 bucket as an archive;
 nothing reads that bucket at runtime.
 
+Chinese tag translations come from
+[EhTagTranslation/Database](https://github.com/EhTagTranslation/Database)
+(CC BY-NC-SA 3.0). The scraper checks its latest release every six hours
+and mirrors it into `tag_translations`; the API serves it at
+`/v1/tags/translations` with the upstream commit as the ETag.
+
 ## Repository layout
 
 ```
