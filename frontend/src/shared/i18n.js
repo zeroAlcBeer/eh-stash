@@ -121,9 +121,11 @@ const T = {
 
   // Gallery page
   'results.filtered':        { 'zh-CN': '· 显示 {count} 条', 'zh-TW': '· 顯示 {count} 條', en: '· showing {count}' },
-  'translation.on':          { 'zh-CN': '开启中文翻译', 'zh-TW': '開啟中文翻譯', en: 'Enable Chinese translation' },
-  'translation.off':         { 'zh-CN': '关闭中文翻译', 'zh-TW': '關閉中文翻譯', en: 'Disable Chinese translation' },
-  'translation.label':       { 'zh-CN': '中文', 'zh-TW': '中文', en: 'CN' },
+  'settings.open':           { 'zh-CN': '设置', 'zh-TW': '設定', en: 'Settings' },
+  'settings.tagLanguage':    { 'zh-CN': '标签显示', 'zh-TW': '標籤顯示', en: 'Tags' },
+  'settings.tagRaw':         { 'zh-CN': '原文', 'zh-TW': '原文', en: 'Original' },
+  'settings.tagZh':          { 'zh-CN': '中文', 'zh-TW': '中文', en: 'Chinese' },
+  'settings.creditPrefix':   { 'zh-CN': '译名来自 ', 'zh-TW': '譯名來自 ', en: 'Translations by ' },
   'recommended.empty':       { 'zh-CN': '还没有推荐内容', 'zh-TW': '還沒有推薦內容', en: 'No recommendations yet' },
   'recommended.empty.hint':  { 'zh-CN': '请先在 Admin 中创建并启动 Favorites Sync 任务', 'zh-TW': '請先在 Admin 中建立並啟動 Favorites Sync 任務', en: 'Create and start a Favorites Sync task in Admin first' },
 

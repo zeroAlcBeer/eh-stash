@@ -8,6 +8,8 @@ import { BrowserRouter, NavLink, Route, Routes, Link, useLocation } from 'react-
 import { Heart, LayoutGrid, Sparkles } from 'lucide-react';
 import { t } from './shared/i18n';
 import { panelSearch } from './shared/galleryQuery';
+import PreferencesProvider from './components/PreferencesProvider';
+import SettingsMenu from './components/SettingsMenu';
 
 function NotFoundPage() {
   return (
@@ -48,6 +50,7 @@ function PanelLinks() {
 
 function App() {
   return (
+    <PreferencesProvider>
     <BrowserRouter>
       <div className="min-h-screen bg-zinc-950 text-gray-100 flex flex-col">
         {/* Nav */}
@@ -67,6 +70,7 @@ function App() {
                   Admin
                 </NavLink>
               </nav>
+              <SettingsMenu />
             </div>
           </div>
         </header>
@@ -86,6 +90,7 @@ function App() {
         </main>
       </div>
     </BrowserRouter>
+    </PreferencesProvider>
   );
 }
 

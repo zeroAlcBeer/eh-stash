@@ -117,7 +117,7 @@ function GridCard({ gallery, onGroupClick }) {
 
 // ─── List Row ─────────────────────────────────────────────────────────────────
 
-function ListRow({ gallery, onTagSearch, translator, onGroupClick }) {
+function ListRow({ gallery, onTagSearch, onGroupClick }) {
   const { gid, token, title, title_jpn, category, rating, fav_count, comment_count,
     thumb, posted_at, uploader, pages, language, tags } = gallery;
   const displayTitle = title_jpn || title;
@@ -228,7 +228,7 @@ function ListRow({ gallery, onTagSearch, translator, onGroupClick }) {
           )}
         </div>
 
-        <GalleryTags tags={tags} translator={translator} onTagSearch={onTagSearch} />
+        <GalleryTags tags={tags} onTagSearch={onTagSearch} />
       </div>
     </div>
   );
@@ -236,9 +236,9 @@ function ListRow({ gallery, onTagSearch, translator, onGroupClick }) {
 
 // ─── Export ───────────────────────────────────────────────────────────────────
 
-const GalleryCard = ({ gallery, viewMode = 'grid', onTagSearch, translator, onGroupClick }) => {
+const GalleryCard = ({ gallery, viewMode = 'grid', onTagSearch, onGroupClick }) => {
   if (viewMode === 'list') {
-    return <ListRow gallery={gallery} onTagSearch={onTagSearch} translator={translator} onGroupClick={onGroupClick} />;
+    return <ListRow gallery={gallery} onTagSearch={onTagSearch} onGroupClick={onGroupClick} />;
   }
   return <GridCard gallery={gallery} onGroupClick={onGroupClick} />;
 };

@@ -1,6 +1,7 @@
 import { useState, useRef, useMemo, useId } from 'react';
 import { Search, X, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
 import { t } from '../shared/i18n';
+import { useTranslator } from '../shared/preferences';
 
 const CATEGORIES = [
   'Manga', 'Doujinshi', 'Cosplay', 'Asian Porn',
@@ -33,6 +34,18 @@ function SelectField({ value, onChange, children, className = '', id }) {
 }
 
 const SUGGESTION_LIMIT = 8;
+
+// "ns:value" shown under the Chinese tag preference as its translated
+// namespace and value; the raw tag stays available as a tooltip.
+function tagLabel(tag, translator) {
+  const i = tag.indexOf(':');
+  if (!translator || i < 0) return tag;
+  const ns = tag.slice(0, i);
+  const value = tag.slice(i + 1);
+  const name = translator.tag(ns, value);
+  if (!name) return tag;
+  return `${translator.namespace(ns) ?? ns}:${name}`;
+}
 const EMPTY_TAGS = [];
 
 const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
@@ -41,6 +54,7 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const tagInputRef = useRef(null);
+  const translator = useTranslator();
   const listboxId = useId();
 
   const tags = filters.tags || EMPTY_TAGS;
@@ -171,9 +185,10 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
                 {tags.map((tagVal) => (
                   <span
                     key={tagVal}
+                    title={tagLabel(tagVal, translator) !== tagVal ? tagVal : undefined}
                     className="inline-flex items-center gap-0.5 pl-1.5 pr-0.5 rounded bg-blue-500/20 text-blue-300 text-xs leading-[18px] border border-blue-500/30 cursor-default"
                   >
-                    {tagVal}
+                    {tagLabel(tagVal, translator)}
                     <button
                       type="button"
                       onClick={() => removeTag(tagVal)}

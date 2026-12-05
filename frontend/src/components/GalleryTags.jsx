@@ -1,9 +1,11 @@
 import TagBadge from './TagBadge';
 import { tagNamespaces } from '../shared/gallery';
+import { useTranslator } from '../shared/preferences';
 
-// A gallery's tags grouped by namespace, one row per namespace. With a
-// translator, namespace labels and tags show their Chinese names.
-const GalleryTags = ({ tags, translator, onTagSearch }) => {
+// A gallery's tags grouped by namespace, one row per namespace. Under the
+// Chinese tag preference, namespace labels and tags show their translations.
+const GalleryTags = ({ tags, onTagSearch }) => {
+  const translator = useTranslator();
   const nsKeys = tagNamespaces(tags);
   if (nsKeys.length === 0) return null;
 

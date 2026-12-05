@@ -1,12 +1,11 @@
 import { useState, useCallback, useRef, useEffect, useMemo, useReducer } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { LayoutGrid, LayoutList, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Loader2, AlertCircle, Heart, Star, MessageCircle, Calendar, ChevronDown, Languages, Sparkles } from 'lucide-react';
+import { LayoutGrid, LayoutList, ChevronFirst, ChevronLast, ChevronLeft, ChevronRight, Loader2, AlertCircle, Heart, Star, MessageCircle, Calendar, ChevronDown, Sparkles } from 'lucide-react';
 import { fetchGalleries } from '../api';
 import GalleryCard from '../components/GalleryCard';
 import FilterPanel from '../components/FilterPanel';
 import GroupModal from '../components/GroupModal';
-import { useTagTranslation } from '../hooks/useTagTranslation';
 import { t } from '../shared/i18n';
 import { buildGalleryRequestParams, getGalleryBaseSort } from '../shared/galleryQuery';
 
@@ -34,11 +33,6 @@ const SORT_FNS = {
 
 function getInitialViewMode() {
   try { return localStorage.getItem('viewMode') || 'grid'; } catch { return 'grid'; }
-}
-
-// Display preferences (not filters) persist across panels and sessions.
-function getInitialShowTranslation() {
-  try { return localStorage.getItem('showTranslation') === '1'; } catch { return false; }
 }
 
 // ─── URL ↔ State helpers ──────────────────────────────────────────────────────
@@ -238,9 +232,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const setPage = (newPage) => dispatchNav({ type: 'setPage', page: newPage });
 
   const [viewMode, setViewMode] = useState(getInitialViewMode);
-  const [showTranslation, setShowTranslation] = useState(getInitialShowTranslation);
   const [groupModalGallery, setGroupModalGallery] = useState(null);
-  const translator = useTagTranslation(showTranslation);
 
   // Sync state → URL
   useEffect(() => {
@@ -281,12 +273,6 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const handlePageChange = (value) => {
     setPage(value);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const toggleTranslation = () => {
-    const next = !showTranslation;
-    setShowTranslation(next);
-    try { localStorage.setItem('showTranslation', next ? '1' : '0'); } catch { /* storage unavailable: keep in-memory value */ }
   };
 
   const toggleViewMode = () => {
@@ -355,20 +341,6 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
           )}
         </div>
         <div className="flex items-center gap-3">
-          {/* Translation toggle: list rows and the versions modal (grid) show tags */}
-          <button
-            type="button"
-            onClick={toggleTranslation}
-            aria-label={showTranslation ? t('translation.off') : t('translation.on')}
-            aria-pressed={showTranslation}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-all border ${showTranslation
-              ? 'text-sky-400 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20'
-              : 'text-gray-400 border-white/10 hover:text-white hover:bg-white/10'
-              }`}
-          >
-            <Languages size={13} />
-            {t('translation.label')}
-          </button>
           <SortDropdown
             value={filters.sort}
             onChange={(v) => setFilters((prev) => ({ ...prev, sort: v }))}
@@ -417,7 +389,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
         ) : (
           <div className="flex flex-col gap-2">
             {items.map((gallery) => (
-              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} translator={translator} onGroupClick={setGroupModalGallery} />
+              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} onGroupClick={setGroupModalGallery} />
             ))}
           </div>
         )
@@ -429,7 +401,6 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
         <GroupModal
           gallery={groupModalGallery}
           onClose={() => setGroupModalGallery(null)}
-          translator={translator}
           onTagSearch={(tag) => {
             setGroupModalGallery(null);
             handleTagSearch(tag);

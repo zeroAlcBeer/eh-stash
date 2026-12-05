@@ -24,6 +24,7 @@ import { fetchGallery, fetchGalleryComments } from '../api';
 import GroupModal from '../components/GroupModal';
 import TagBadge from '../components/TagBadge';
 import { CATEGORY_STYLES, FALLBACK_IMAGE, getExUrl, getThumbUrl, LINK_TARGET, tagNamespaces } from '../shared/gallery';
+import { useTranslator } from '../shared/preferences';
 import { t, formatDate, formatDateTime } from '../shared/i18n';
 
 
@@ -113,6 +114,7 @@ export default function GalleryDetailPage() {
   }, [displayTitle, gallery]);
 
   const namespaces = useMemo(() => tagNamespaces(gallery?.tags), [gallery?.tags]);
+  const translator = useTranslator();
 
   const handleBack = () => {
     if (window.history.length > 1) navigate(-1);
@@ -227,10 +229,10 @@ export default function GalleryDetailPage() {
               <div className="space-y-2 rounded-2xl border border-white/10 bg-white/[0.025] p-4">
                 {namespaces.map((namespace) => (
                   <div key={namespace} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2">
-                    <span className="pt-1 text-right text-xs text-gray-600">{namespace}</span>
+                    <span className="pt-1 text-right text-xs text-gray-600">{translator?.namespace(namespace) ?? namespace}</span>
                     <div className="flex flex-wrap gap-1.5">
                       {gallery.tags[namespace].map((value) => (
-                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} showNs={false} onClick={() => handleTag(`${namespace}:${value}`)} />
+                        <TagBadge key={`${namespace}:${value}`} namespace={namespace} value={value} translation={translator?.tag(namespace, value) ?? undefined} showNs={false} onClick={() => handleTag(`${namespace}:${value}`)} />
                       ))}
                     </div>
                   </div>
