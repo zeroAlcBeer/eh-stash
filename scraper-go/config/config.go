@@ -8,22 +8,17 @@ import (
 	"strings"
 
 	"github.com/joho/godotenv"
-
-	"github.com/zeroAlcBeer/eh-stash/scraper-go/thumbstore"
 )
 
 type Config struct {
-	DatabaseURL       string
-	MigrationsDir     string
-	ExBaseURL         string
-	Cookies           map[string]string
-	ProxyURL          string
-	RateInterval      float64
-	ThumbRateInterval float64
-	ThumbWorkers      int
-	R2                thumbstore.Config
-	BanCooldown       float64
-	Headers           http.Header
+	DatabaseURL   string
+	MigrationsDir string
+	ExBaseURL     string
+	Cookies       map[string]string
+	ProxyURL      string
+	RateInterval  float64
+	BanCooldown   float64
+	Headers       http.Header
 }
 
 func Load() (*Config, error) {
@@ -42,21 +37,13 @@ func Load() (*Config, error) {
 	cookies := parseCookies(os.Getenv("EX_COOKIES"))
 
 	cfg := &Config{
-		DatabaseURL:       dbURL,
-		MigrationsDir:     getEnv("MIGRATIONS_DIR", "/app/migrations"),
-		ExBaseURL:         baseURL,
-		Cookies:           cookies,
-		ProxyURL:          os.Getenv("PROXY_URL"),
-		RateInterval:      getEnvFloat("RATE_INTERVAL", 5.0),
-		ThumbRateInterval: getEnvFloat("THUMB_RATE_INTERVAL", 0.5),
-		ThumbWorkers:      getEnvInt("THUMB_WORKERS", 1),
-		R2: thumbstore.Config{
-			Endpoint:        os.Getenv("R2_ENDPOINT"),
-			Bucket:          os.Getenv("R2_BUCKET"),
-			AccessKeyID:     os.Getenv("R2_ACCESS_KEY_ID"),
-			SecretAccessKey: os.Getenv("R2_SECRET_ACCESS_KEY"),
-		},
-		BanCooldown: getEnvFloat("BAN_COOLDOWN", 60.0),
+		DatabaseURL:   dbURL,
+		MigrationsDir: getEnv("MIGRATIONS_DIR", "/app/migrations"),
+		ExBaseURL:     baseURL,
+		Cookies:       cookies,
+		ProxyURL:      os.Getenv("PROXY_URL"),
+		RateInterval:  getEnvFloat("RATE_INTERVAL", 5.0),
+		BanCooldown:   getEnvFloat("BAN_COOLDOWN", 60.0),
 		Headers: http.Header{
 			"User-Agent": {
 				"Mozilla/5.0 (Windows NT 10.0; Win64; x64) " +

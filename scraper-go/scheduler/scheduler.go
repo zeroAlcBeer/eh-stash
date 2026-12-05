@@ -17,18 +17,16 @@ import (
 type Signals struct {
 	ProfileUpdate  chan struct{}
 	GrouperTrigger chan struct{}
-	ThumbNotify    chan struct{}
 }
 
 type Scheduler struct {
-	db           *db.DB
-	client       *client.Client
-	cfg          *config.Config
-	egress       *egress.Manager
-	mainLimiter  *ratelimit.Limiter
-	thumbLimiter *ratelimit.SimpleLimiter
-	signals      *Signals
-	riverClient  *river.Client[pgx.Tx]
+	db          *db.DB
+	client      *client.Client
+	cfg         *config.Config
+	egress      *egress.Manager
+	mainLimiter *ratelimit.Limiter
+	signals     *Signals
+	riverClient *river.Client[pgx.Tx]
 }
 
 func New(
@@ -37,17 +35,15 @@ func New(
 	cfg *config.Config,
 	egressMgr *egress.Manager,
 	mainLimiter *ratelimit.Limiter,
-	thumbLimiter *ratelimit.SimpleLimiter,
 	signals *Signals,
 ) *Scheduler {
 	return &Scheduler{
-		db:           database,
-		client:       httpClient,
-		cfg:          cfg,
-		egress:       egressMgr,
-		mainLimiter:  mainLimiter,
-		thumbLimiter: thumbLimiter,
-		signals:      signals,
+		db:          database,
+		client:      httpClient,
+		cfg:         cfg,
+		egress:      egressMgr,
+		mainLimiter: mainLimiter,
+		signals:     signals,
 	}
 }
 

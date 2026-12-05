@@ -15,7 +15,6 @@ import (
 
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/db"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/task"
-	"github.com/zeroAlcBeer/eh-stash/scraper-go/thumbstore"
 	"github.com/zeroAlcBeer/eh-stash/scraper-go/worker"
 )
 
@@ -157,6 +156,10 @@ func (w *refreshDetailWorker) Timeout(*river.Job[RefreshDetailArgs]) time.Durati
 	return SyncJobTimeout
 }
 
+// backgroundWorkers counts the goroutines runRiver starts next to River:
+// embeddings, gallery grouper and tag translation sync.
+const backgroundWorkers = 3
+
 func (s *Scheduler) runRiver(ctx context.Context) {
 	if err := s.migrateRiver(ctx); err != nil {
 		slog.Error("river migration failed", "error", err)
@@ -171,30 +174,8 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	workerCtx, workerCancel := context.WithCancel(ctx)
 	defer workerCancel()
 
-	if n, err := s.db.ResetStaleThumbProcessing(ctx); err != nil {
-		slog.Error("[THUMB] reset stale processing failed", "error", err)
-	} else if n > 0 {
-		slog.Info("[THUMB] reset stale processing items", "count", n)
-	}
+	done := make(chan struct{}, backgroundWorkers)
 
-	// Thumbs only exist to be archived on R2; without credentials (local dev)
-	// the queue simply stays pending.
-	thumbWorkers := 0
-	if s.cfg.R2.Configured() {
-		thumbWorkers = max(s.cfg.ThumbWorkers, 1)
-	} else {
-		slog.Warn("[THUMB] R2 not configured, thumb workers disabled")
-	}
-	done := make(chan struct{}, thumbWorkers+3)
-
-	store := thumbstore.NewR2(s.cfg.R2)
-	for i := 0; i < thumbWorkers; i++ {
-		workerID := i + 1
-		go func() {
-			worker.RunThumbWorker(workerCtx, workerID, s.db, s.client, store, s.thumbLimiter, s.signals.ThumbNotify)
-			done <- struct{}{}
-		}()
-	}
 	go func() {
 		worker.RunEmbeddings(workerCtx, s.db, s.signals.ProfileUpdate)
 		done <- struct{}{}
@@ -239,7 +220,7 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	<-ctx.Done()
 	slog.Info("river scheduler shutting down")
 	workerCancel()
-	for i := 0; i < thumbWorkers+3; i++ {
+	for i := 0; i < backgroundWorkers; i++ {
 		<-done
 	}
 	<-managerDone

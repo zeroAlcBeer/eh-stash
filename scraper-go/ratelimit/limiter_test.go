@@ -23,22 +23,6 @@ func TestLimiterAcquireCanceledDuringIntervalWait(t *testing.T) {
 	}
 }
 
-func TestSimpleLimiterAcquireCanceledDuringIntervalWait(t *testing.T) {
-	limiter := NewSimple(time.Hour)
-
-	if err := limiter.Acquire(context.Background()); err != nil {
-		t.Fatalf("initial acquire failed: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-
-	err := limiter.Acquire(ctx)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("expected context.Canceled, got %v", err)
-	}
-}
-
 // TestBanNoProberFallback verifies that without a prober, waitBan
 // waits the full ban duration (using a very short duration).
 func TestBanNoProberFallback(t *testing.T) {

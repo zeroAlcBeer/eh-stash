@@ -216,32 +216,3 @@ func (l *Limiter) waitBan(ctx context.Context) error {
 	slog.Info("cooldown complete, resuming requests")
 	return nil
 }
-
-// SimpleLimiter is a rate limiter without ban awareness (for CDN/thumb requests).
-type SimpleLimiter struct {
-	mu       sync.Mutex
-	interval time.Duration
-	lastTime time.Time
-}
-
-func NewSimple(interval time.Duration) *SimpleLimiter {
-	return &SimpleLimiter{interval: interval}
-}
-
-func (l *SimpleLimiter) Acquire(ctx context.Context) error {
-	l.mu.Lock()
-
-	wait := l.interval - time.Since(l.lastTime)
-	if wait > 0 {
-		l.mu.Unlock()
-		select {
-		case <-time.After(wait):
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		l.mu.Lock()
-	}
-	l.lastTime = time.Now()
-	l.mu.Unlock()
-	return nil
-}

@@ -20,7 +20,6 @@ from models import (
     SyncTask,
     SyncTaskCreate,
     SyncTaskUpdate,
-    ThumbQueueStats,
     VALID_CATEGORIES,
 )
 
@@ -660,27 +659,6 @@ def delete_task(task_id: int, confirm: bool = Query(False), db=Depends(get_db)):
     if not row:
         raise HTTPException(status_code=404, detail="Task not found")
     return None
-
-
-@router.get("/thumb-queue/stats", response_model=ThumbQueueStats)
-def thumb_queue_stats(db=Depends(get_db)):
-    db.execute(
-        """
-        SELECT
-            COALESCE(SUM(CASE WHEN status = 'pending' AND (next_retry_at IS NULL OR next_retry_at <= NOW()) THEN 1 ELSE 0 END), 0) AS pending,
-            COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), 0) AS processing,
-            COALESCE(SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END), 0) AS done,
-            COALESCE(SUM(CASE WHEN status = 'pending' AND next_retry_at > NOW() THEN 1 ELSE 0 END), 0) AS waiting
-        FROM thumb_queue
-        """
-    )
-    row = db.fetchone()
-    return ThumbQueueStats(
-        pending=row[0],
-        processing=row[1],
-        done=row[2],
-        waiting=row[3],
-    )
 
 
 # ── Similarity Distribution & Threshold (cosine recommendation) ───────────────

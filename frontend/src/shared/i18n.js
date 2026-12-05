@@ -130,7 +130,7 @@ const T = {
   'recommended.empty.hint':  { 'zh-CN': '请先在 Admin 中创建并启动 Favorites Sync 任务', 'zh-TW': '請先在 Admin 中建立並啟動 Favorites Sync 任務', en: 'Create and start a Favorites Sync task in Admin first' },
 
   // Admin page
-  'admin.subtitle':              { 'zh-CN': '任务调度 & 缩略图队列', 'zh-TW': '任務排程 & 縮圖佇列', en: 'Task scheduling & thumb queue' },
+  'admin.subtitle':              { 'zh-CN': '任务调度', 'zh-TW': '任務排程', en: 'Task scheduling' },
   'admin.newTask':               { 'zh-CN': '新建任务', 'zh-TW': '新建任務', en: 'New Task' },
   'admin.closeError':            { 'zh-CN': '关闭错误提示', 'zh-TW': '關閉錯誤提示', en: 'Close error' },
   'admin.loadError':             { 'zh-CN': '加载数据失败，请检查后端连接', 'zh-TW': '載入資料失敗，請檢查後端連線', en: 'Failed to load data, check backend connection' },
@@ -198,9 +198,6 @@ const T = {
   'admin.sim.histogram':         { 'zh-CN': '相似度分布直方图', 'zh-TW': '相似度分佈直方圖', en: 'Similarity distribution histogram' },
   'admin.sim.threshold':         { 'zh-CN': '阈值', 'zh-TW': '閾值', en: 'Threshold' },
   'admin.sim.thresholdValue':    { 'zh-CN': '阈值数值', 'zh-TW': '閾值數值', en: 'Threshold value' },
-
-  // Admin — thumb queue
-  'admin.queue.waitingInfo':     { 'zh-CN': '失败重试等待中，冷却后进入 Pending', 'zh-TW': '失敗重試等待中，冷卻後進入 Pending', en: 'Waiting for retry cooldown before entering Pending' },
 };
 
 export function t(key, vars) {

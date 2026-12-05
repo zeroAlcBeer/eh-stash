@@ -86,13 +86,6 @@ type CommentRow struct {
 	IsUploaderComment bool
 }
 
-type ThumbQueueItem struct {
-	ID         int
-	GID        int64
-	ThumbURL   string
-	RetryCount int
-}
-
 func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, error) {
 	if len(rows) == 0 {
 		return 0, nil
@@ -152,35 +145,6 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 	_, err = tx.Exec(ctx, sql, args...)
 	if err != nil {
 		return 0, fmt.Errorf("upsert galleries: %w", err)
-	}
-
-	// Upsert thumb_queue for rows with thumb URL
-	var thumbValues []string
-	var thumbArgs []any
-	tidx := 1
-	for _, r := range rows {
-		if r.Thumb == "" {
-			continue
-		}
-		thumbValues = append(thumbValues, fmt.Sprintf("($%d,$%d)", tidx, tidx+1))
-		thumbArgs = append(thumbArgs, r.GID, r.Thumb)
-		tidx += 2
-	}
-
-	if len(thumbValues) > 0 {
-		thumbSQL := `INSERT INTO thumb_queue (gid, thumb_url) VALUES ` +
-			strings.Join(thumbValues, ",") + `
-			ON CONFLICT (gid) DO UPDATE SET
-				thumb_url = EXCLUDED.thumb_url,
-				status = 'pending',
-				retry_count = 0,
-				processed_at = NULL
-			WHERE thumb_queue.thumb_url != EXCLUDED.thumb_url
-			   OR thumb_queue.status = 'failed'`
-		_, err = tx.Exec(ctx, thumbSQL, thumbArgs...)
-		if err != nil {
-			return 0, fmt.Errorf("upsert thumb_queue: %w", err)
-		}
 	}
 
 	// Maintain invariant: every gallery row has a matching recommended_cache row
@@ -257,70 +221,10 @@ func (d *DB) ReplaceCommentsForGID(ctx context.Context, gid int64, rows []Commen
 	return tx.Commit(ctx)
 }
 
-func (d *DB) ClaimNextThumbQueueItem(ctx context.Context) (*ThumbQueueItem, error) {
-	var item ThumbQueueItem
-	err := d.pool.QueryRow(ctx, `
-		UPDATE thumb_queue SET status = 'processing'
-		WHERE id = (
-			SELECT id FROM thumb_queue
-			WHERE status = 'pending'
-			  AND (next_retry_at IS NULL OR next_retry_at <= NOW())
-			ORDER BY created_at LIMIT 1
-			FOR UPDATE SKIP LOCKED
-		)
-		RETURNING id, gid, thumb_url, retry_count
-	`).Scan(&item.ID, &item.GID, &item.ThumbURL, &item.RetryCount)
-	if err == pgx.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &item, nil
-}
-
-func (d *DB) MarkThumbDone(ctx context.Context, itemID int) error {
-	_, err := d.pool.Exec(ctx,
-		"UPDATE thumb_queue SET status = 'done', processed_at = NOW() WHERE id = $1", itemID)
-	return err
-}
-
-func (d *DB) MarkThumbFailed(ctx context.Context, itemID int, maxRetries int) (int, string, error) {
-	var retryCount int
-	var status string
-	err := d.pool.QueryRow(ctx, `
-		UPDATE thumb_queue
-		SET retry_count = retry_count + 1,
-			status = CASE WHEN retry_count + 1 >= $1 THEN 'failed' ELSE 'pending' END,
-			processed_at = CASE WHEN retry_count + 1 >= $1 THEN NOW() ELSE NULL END,
-			next_retry_at = CASE WHEN retry_count + 1 >= $1 THEN NULL
-				ELSE NOW() + (LEAST(POWER(2, retry_count + 1), 8) || ' minutes')::interval
-			END
-		WHERE id = $2
-		RETURNING retry_count, status
-	`, maxRetries, itemID).Scan(&retryCount, &status)
-	return retryCount, status, err
-}
-
-func (d *DB) MarkThumbPermanentFailed(ctx context.Context, itemID int) error {
-	_, err := d.pool.Exec(ctx,
-		"UPDATE thumb_queue SET status = 'failed', processed_at = NOW() WHERE id = $1", itemID)
-	return err
-}
-
 func (d *DB) MarkGalleryInactive(ctx context.Context, gid int64) error {
 	_, err := d.pool.Exec(ctx,
 		"UPDATE eh_galleries SET is_active = FALSE WHERE gid = $1", gid)
 	return err
-}
-
-func (d *DB) ResetStaleThumbProcessing(ctx context.Context) (int, error) {
-	tag, err := d.pool.Exec(ctx,
-		"UPDATE thumb_queue SET status = 'pending' WHERE status = 'processing'")
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
 }
 
 func (d *DB) CountGalleriesByCategory(ctx context.Context, category string) (int, error) {

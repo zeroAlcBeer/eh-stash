@@ -2,7 +2,6 @@ import React, { useEffect, useState, useCallback, useRef, useReducer } from 'rea
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Loader2,
-  CheckCircle2,
   XCircle,
   Square,
   Trash2,
@@ -10,7 +9,6 @@ import {
   RefreshCw,
   ChevronDown,
   AlertTriangle,
-  Info,
   Activity,
   Clock3,
   Database,
@@ -23,7 +21,6 @@ import {
   deleteTask,
   getTasks,
   getTaskEvents,
-  getThumbStats,
   getSimilarityDistribution,
   getEmbeddingsStatus,
   updateThreshold,
@@ -56,7 +53,6 @@ const ACTIVE_JOB_STATES = ['available', 'pending', 'scheduled', 'running', 'retr
 const RETRYABLE_TERMINAL_STATES = ['cancelled', 'discarded', 'completed'];
 const ADMIN_TABS = [
   { id: 'sync', label: 'Sync Runs' },
-  { id: 'queues', label: 'Queues' },
   { id: 'recommendations', label: 'Recommendations' },
 ];
 
@@ -745,29 +741,6 @@ function SyncTaskRunRow({ task, rowAction, runTaskAction, setDeleteTarget, expan
   );
 }
 
-function QueueStage({ icon: Icon, label, value, color, infoTitle }) {
-  const animated = useCountUp(value ?? 0);
-  return (
-    <div className="w-full rounded-lg border border-white/10 bg-white/5 px-3 py-2.5">
-      <div className="flex items-center gap-2 text-xs text-gray-400 uppercase tracking-wider">
-        <Icon size={13} className={color} />
-        <span>{label}</span>
-        {infoTitle && (
-          <Info
-            size={12}
-            className="text-gray-500"
-            title={infoTitle}
-            aria-label={infoTitle}
-          />
-        )}
-      </div>
-      <p className={`mt-1 text-2xl font-bold tabular-nums ${color}`}>
-        {animated?.toLocaleString() ?? '—'}
-      </p>
-    </div>
-  );
-}
-
 function InputField({ label, type = 'text', value, onChange, placeholder, step, id }) {
   return (
     <div>
@@ -1409,28 +1382,6 @@ function SyncRunsPanel({
   );
 }
 
-function QueuesPanel({ stats }) {
-  return (
-    <div>
-      <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-3">Thumb Queue</p>
-      <div className="rounded-lg border border-white/10 bg-zinc-950/45 p-4 shadow-sm">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 w-full">
-          <QueueStage
-            icon={Loader2}
-            label="Waiting"
-            value={stats.waiting}
-            color="text-orange-400"
-            infoTitle={t('admin.queue.waitingInfo')}
-          />
-          <QueueStage icon={RefreshCw} label="Pending" value={stats.pending} color="text-yellow-400" />
-          <QueueStage icon={Loader2} label="Processing" value={stats.processing} color="text-blue-400" />
-          <QueueStage icon={CheckCircle2} label="Done" value={stats.done} color="text-emerald-400" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function RecommendationsPanel() {
   return (
     <div>
@@ -1478,14 +1429,7 @@ export default function AdminPage() {
     refetchInterval: false,
   });
 
-  const { data: thumbData, isError: thumbError } = useQuery({
-    queryKey: ['admin', 'thumbStats'],
-    queryFn: getThumbStats,
-    refetchInterval: false,
-  });
-
   const tasks = tasksData || [];
-  const stats = thumbData || { pending: 0, processing: 0, done: 0, waiting: 0 };
 
   useEffect(() => {
     if (modalOpen) return undefined;
@@ -1556,7 +1500,6 @@ export default function AdminPage() {
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['admin', 'tasks'] });
-    queryClient.invalidateQueries({ queryKey: ['admin', 'thumbStats'] });
   };
 
   const upsertTaskCache = (task) => {
@@ -1639,7 +1582,7 @@ export default function AdminPage() {
           </button>
         </div>
       )}
-      {(tasksError || thumbError) && (
+      {tasksError && (
         <div role="alert" className="rounded-xl bg-rose-500/10 border border-rose-500/30 px-4 py-3 text-sm text-rose-400 flex items-center gap-2">
           <XCircle size={16} />
           {t('admin.loadError')}
@@ -1677,7 +1620,6 @@ export default function AdminPage() {
           setDeleteTarget={setDeleteTarget}
         />
       )}
-      {activeTab === 'queues' && <QueuesPanel stats={stats} />}
       {activeTab === 'recommendations' && <RecommendationsPanel />}
 
       {/* Create Task Modal */}

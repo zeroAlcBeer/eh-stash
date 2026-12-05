@@ -168,13 +168,6 @@ class SyncTask(BaseModel):
     requested_action: Optional[str] = None
 
 
-class ThumbQueueStats(BaseModel):
-    pending: int
-    processing: int
-    done: int
-    waiting: int
-
-
 class SimilarityDistribution(BaseModel):
     buckets: List[Dict[str, Any]]  # [{min, max, count}, ...]
     total: int
