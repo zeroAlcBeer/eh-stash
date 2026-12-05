@@ -185,7 +185,7 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	} else {
 		slog.Warn("[THUMB] R2 not configured, thumb workers disabled")
 	}
-	done := make(chan struct{}, thumbWorkers+2)
+	done := make(chan struct{}, thumbWorkers+3)
 
 	store := thumbstore.NewR2(s.cfg.R2)
 	for i := 0; i < thumbWorkers; i++ {
@@ -201,6 +201,10 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	}()
 	go func() {
 		worker.RunGalleryGrouper(workerCtx, s.db, s.signals.GrouperTrigger)
+		done <- struct{}{}
+	}()
+	go func() {
+		worker.RunTagTranslationSync(workerCtx, s.db)
 		done <- struct{}{}
 	}()
 
@@ -235,7 +239,7 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	<-ctx.Done()
 	slog.Info("river scheduler shutting down")
 	workerCancel()
-	for i := 0; i < thumbWorkers+2; i++ {
+	for i := 0; i < thumbWorkers+3; i++ {
 		<-done
 	}
 	<-managerDone

@@ -21,7 +21,7 @@ function reducer(state, action) {
 // `gallery` is the one that was clicked. A single version (no group, or a
 // group of one) is rendered from it directly; only real groups are fetched.
 // Only the clicked version's tags are shown, once, below the version list.
-export default function GroupModal({ gallery, onClose, translate, onTagSearch }) {
+export default function GroupModal({ gallery, onClose, translator, onTagSearch }) {
   const dialogRef = useRef(null);
   const groupId = gallery.group_count > 1 ? gallery.group_id : null;
   const [state, dispatch] = useReducer(
@@ -149,7 +149,7 @@ export default function GroupModal({ gallery, onClose, translate, onTagSearch })
       {/* Tags of the clicked version */}
       {gallery.tags && Object.keys(gallery.tags).length > 0 && (
         <div className="border-t border-white/10 p-3">
-          <GalleryTags tags={gallery.tags} translate={translate} onTagSearch={onTagSearch} />
+          <GalleryTags tags={gallery.tags} translator={translator} onTagSearch={onTagSearch} />
         </div>
       )}
     </dialog>

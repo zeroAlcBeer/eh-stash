@@ -240,7 +240,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const [viewMode, setViewMode] = useState(getInitialViewMode);
   const [showTranslation, setShowTranslation] = useState(getInitialShowTranslation);
   const [groupModalGallery, setGroupModalGallery] = useState(null);
-  const { translate } = useTagTranslation(showTranslation);
+  const translator = useTagTranslation(showTranslation);
 
   // Sync state → URL
   useEffect(() => {
@@ -417,7 +417,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
         ) : (
           <div className="flex flex-col gap-2">
             {items.map((gallery) => (
-              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} translate={showTranslation ? translate : undefined} onGroupClick={setGroupModalGallery} />
+              <GalleryCard key={gallery.gid} gallery={gallery} viewMode="list" onTagSearch={handleTagSearch} translator={translator} onGroupClick={setGroupModalGallery} />
             ))}
           </div>
         )
@@ -429,7 +429,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
         <GroupModal
           gallery={groupModalGallery}
           onClose={() => setGroupModalGallery(null)}
-          translate={showTranslation ? translate : undefined}
+          translator={translator}
           onTagSearch={(tag) => {
             setGroupModalGallery(null);
             handleTagSearch(tag);
