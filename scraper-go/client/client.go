@@ -32,19 +32,13 @@ type BanEventFunc func(durationSecs int, pageURL string)
 
 // Client wraps an HTTP client with TLS fingerprinting, rate limiting, and ban detection.
 //
-// http      — uTLS-fingerprinted, used for exhentai.org main site (anti-CF).
-// thumbHTTP — standard TLS, keep-alive enabled, used for the s.exhentai.org
-//
-//	CDN. Thumbs don't need fingerprint mimicry and the CDN throttles
-//	concurrent TLS handshakes; one persistent connection per process
-//	amortizes the handshake cost to ~0.
+// http is uTLS-fingerprinted, used for the exhentai.org main site (anti-CF).
 type Client struct {
-	http      *http.Client
-	thumbHTTP *http.Client
-	cfg       *config.Config
-	egress    *egress.Manager
-	limiter   *ratelimit.Limiter
-	onBan     BanEventFunc
+	http    *http.Client
+	cfg     *config.Config
+	egress  *egress.Manager
+	limiter *ratelimit.Limiter
+	onBan   BanEventFunc
 }
 
 // SetBanEventHandler registers a callback invoked when a ban is detected.
@@ -80,29 +74,11 @@ func New(cfg *config.Config, limiter *ratelimit.Limiter, egressMgr *egress.Manag
 		Transport: transport,
 	}
 
-	// Separate client for thumb downloads: standard transport with keep-alive
-	// + per-step timeouts. Bench showed 6x speedup vs the one-shot uTLS path
-	// (p50 1184ms -> 307ms) and eliminates the "N concurrent handshakes get
-	// throttled by s.exhentai.org" failure mode.
-	thumbHTTP := &http.Client{
-		Jar:     jar,
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			MaxIdleConnsPerHost:   4,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 15 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
-			ForceAttemptHTTP2:     true,
-		},
-	}
-
 	return &Client{
-		http:      httpClient,
-		thumbHTTP: thumbHTTP,
-		cfg:       cfg,
-		egress:    egressMgr,
-		limiter:   limiter,
+		http:    httpClient,
+		cfg:     cfg,
+		egress:  egressMgr,
+		limiter: limiter,
 	}, nil
 }
 
@@ -271,36 +247,6 @@ func (c *Client) fetchPageWithMode(ctx context.Context, pageURL string, mode egr
 	return body, ResultOK, nil
 }
 
-// FetchThumb downloads a thumbnail image.
-// Uses the standard-TLS, keep-alive thumbHTTP client. Cookies are added
-// explicitly because the thumbnail CDN domain (e.g. s.exhentai.org) differs
-// from ExBaseURL, so the cookiejar won't send them automatically.
-func (c *Client) FetchThumb(ctx context.Context, thumbURL string) ([]byte, int, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", thumbURL, nil)
-	if err != nil {
-		return nil, 0, err
-	}
-	req.Header.Set("Referer", c.cfg.ExBaseURL)
-	req.Header.Set("User-Agent", c.cfg.Headers.Get("User-Agent"))
-
-	// Explicitly attach cookies regardless of domain
-	for k, v := range c.cfg.Cookies {
-		req.AddCookie(&http.Cookie{Name: k, Value: v})
-	}
-
-	resp, err := c.thumbHTTP.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer resp.Body.Close()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, resp.StatusCode, err
-	}
-	return data, resp.StatusCode, nil
-}
-
 func parseBanSeconds(text string) int {
 	m := banRE.FindStringSubmatch(text)
 	if m == nil {
@@ -409,8 +355,8 @@ func (t *utlsTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 
 	// HandshakeContext (not Handshake) so a cancelled req.Context() — including
-	// http.Client.Timeout and our per-fetch ctx in the thumb worker — actually
-	// aborts a hung TLS handshake instead of leaking a goroutine in IO wait.
+	// http.Client.Timeout — actually aborts a hung TLS handshake instead of
+	// leaking a goroutine in IO wait.
 	if err := tlsConn.HandshakeContext(req.Context()); err != nil {
 		rawConn.Close()
 		return nil, fmt.Errorf("TLS handshake: %w", err)

@@ -74,9 +74,6 @@ func main() {
 		time.Duration(cfg.RateInterval*float64(time.Second)),
 		time.Duration(cfg.BanCooldown*float64(time.Second)),
 	)
-	thumbLimiter := ratelimit.NewSimple(
-		time.Duration(cfg.ThumbRateInterval * float64(time.Second)),
-	)
 
 	egressMgr := egress.New(egress.Config{
 		ProxyURL: cfg.ProxyURL,
@@ -103,13 +100,12 @@ func main() {
 	signals := &scheduler.Signals{
 		ProfileUpdate:  make(chan struct{}, 1),
 		GrouperTrigger: make(chan struct{}, 1),
-		ThumbNotify:    make(chan struct{}, 1),
 	}
 
 	var wg sync.WaitGroup
 
 	// Start scheduler
-	sched := scheduler.New(database, httpClient, cfg, egressMgr, mainLimiter, thumbLimiter, signals)
+	sched := scheduler.New(database, httpClient, cfg, egressMgr, mainLimiter, signals)
 	wg.Add(1)
 	go func() {
 		defer wg.Done()

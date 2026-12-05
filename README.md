@@ -4,9 +4,8 @@ A self-hosted ExHentai metadata index: Go scraper + FastAPI backend +
 React frontend, running on a Raspberry Pi.
 
 Covers are hotlinked from `ehgt.org`, which serves the same paths as the
-cookie-gated `s.exhentai.org` publicly. The scraper's thumb worker also
-uploads every downloaded cover to a Cloudflare R2 bucket as an archive;
-nothing reads that bucket at runtime.
+cookie-gated `s.exhentai.org` publicly. An earlier R2 cover archive is
+retired; see `docs/20261205_r2_thumb_archive.md`.
 
 Chinese tag translations come from
 [EhTagTranslation/Database](https://github.com/EhTagTranslation/Database)

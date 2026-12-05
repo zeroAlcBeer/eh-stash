@@ -54,10 +54,6 @@ export function deleteTask(id, confirm = false) {
   });
 }
 
-export function getThumbStats() {
-  return request('/thumb-queue/stats');
-}
-
 export function getSimilarityDistribution() {
   return request('/recommended/distribution');
 }
