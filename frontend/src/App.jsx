@@ -4,9 +4,10 @@ import RecommendedPage from './pages/RecommendedPage';
 import AdminPage from './pages/AdminPage';
 import GalleryDetailPage from './pages/GalleryDetailPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { BrowserRouter, NavLink, Route, Routes, Link } from 'react-router-dom';
+import { BrowserRouter, NavLink, Route, Routes, Link, useLocation } from 'react-router-dom';
 import { Heart, LayoutGrid, Sparkles } from 'lucide-react';
 import { t } from './shared/i18n';
+import { panelSearch } from './shared/galleryQuery';
 
 function NotFoundPage() {
   return (
@@ -23,6 +24,28 @@ function NotFoundPage() {
   );
 }
 
+const NAV_LINK_CLS = ({ isActive }) =>
+  `px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${isActive ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
+  }`;
+
+const PANELS = [
+  { to: '/', label: 'Gallery', Icon: LayoutGrid },
+  { to: '/recommended', label: 'For You', Icon: Sparkles },
+  { to: '/favorites', label: 'Favorites', Icon: Heart },
+];
+
+// Panel links carry the current panel's filters (see panelSearch).
+function PanelLinks() {
+  const { pathname, search } = useLocation();
+  const carried = panelSearch(pathname, search);
+  return PANELS.map(({ to, label, Icon }) => (
+    <NavLink key={to} to={{ pathname: to, search: carried }} end={to === '/'} className={NAV_LINK_CLS}>
+      <Icon size={13} />
+      {label}
+    </NavLink>
+  ));
+}
+
 function App() {
   return (
     <BrowserRouter>
@@ -33,37 +56,7 @@ function App() {
             <span className="font-bold tracking-tight text-white">{t('site.title')}</span>
             <div className="flex items-center gap-1">
               <nav className="flex gap-1">
-                <NavLink
-                  to="/"
-                  end
-                  className={({ isActive }) =>
-                    `px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${isActive ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
-                    }`
-                  }
-                >
-                  <LayoutGrid size={13} />
-                  Gallery
-                </NavLink>
-                <NavLink
-                  to="/recommended"
-                  className={({ isActive }) =>
-                    `px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${isActive ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
-                    }`
-                  }
-                >
-                  <Sparkles size={13} />
-                  For You
-                </NavLink>
-                <NavLink
-                  to="/favorites"
-                  className={({ isActive }) =>
-                    `px-3 py-1.5 rounded-lg text-sm font-medium transition-colors flex items-center gap-1.5 ${isActive ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-white hover:bg-white/5'
-                    }`
-                  }
-                >
-                  <Heart size={13} />
-                  Favorites
-                </NavLink>
+                <PanelLinks />
                 <NavLink
                   to="/admin"
                   className={({ isActive }) =>
