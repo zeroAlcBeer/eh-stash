@@ -86,11 +86,13 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
     setActiveSuggestion(-1);
   };
 
-  // Count active API filters: category, tags, min_fav
+  // Count active filters, including the minimum rating that lives in the
+  // toolbar: Reset clears them all, and they all travel between panels.
   const activeCount = [
     filters.category,
     tags.length > 0 ? true : null,
     filters.min_fav > 0 ? filters.min_fav : null,
+    filters.min_rating > 0 ? filters.min_rating : null,
   ].filter(Boolean).length;
 
   const hasSuggestions = showSuggestions && filteredSuggestions.length > 0;
@@ -298,7 +300,7 @@ const FilterPanel = ({ filters, onChange, tagSuggestions = EMPTY_TAGS }) => {
           {activeCount > 0 && (
             <button
               type="button"
-              onClick={() => onChange({ ...filters, category: '', min_fav: 0, tags: [] })}
+              onClick={() => onChange({ ...filters, category: '', min_fav: 0, min_rating: 0, tags: [] })}
               className="self-end mb-0.5 px-3 py-1.5 rounded-lg text-xs text-gray-400 hover:text-white hover:bg-white/10 transition-all border border-white/10"
             >
               Reset

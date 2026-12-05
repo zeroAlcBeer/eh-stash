@@ -36,6 +36,11 @@ function getInitialViewMode() {
   try { return localStorage.getItem('viewMode') || 'grid'; } catch { return 'grid'; }
 }
 
+// Display preferences (not filters) persist across panels and sessions.
+function getInitialShowTranslation() {
+  try { return localStorage.getItem('showTranslation') === '1'; } catch { return false; }
+}
+
 // ─── URL ↔ State helpers ──────────────────────────────────────────────────────
 
 function filtersFromParams(params, defaults) {
@@ -233,7 +238,7 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const setPage = (newPage) => dispatchNav({ type: 'setPage', page: newPage });
 
   const [viewMode, setViewMode] = useState(getInitialViewMode);
-  const [showTranslation, setShowTranslation] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(getInitialShowTranslation);
   const [groupModalGallery, setGroupModalGallery] = useState(null);
   const { translate } = useTagTranslation(showTranslation);
 
@@ -276,6 +281,12 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
   const handlePageChange = (value) => {
     setPage(value);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleTranslation = () => {
+    const next = !showTranslation;
+    setShowTranslation(next);
+    try { localStorage.setItem('showTranslation', next ? '1' : '0'); } catch { /* storage unavailable: keep in-memory value */ }
   };
 
   const toggleViewMode = () => {
@@ -344,22 +355,20 @@ const GalleryPage = ({ favoritesOnly = false, recommendedOnly = false }) => {
           )}
         </div>
         <div className="flex items-center gap-3">
-          {/* Translation toggle – only useful in list mode */}
-          {viewMode === 'list' && (
-            <button
-              type="button"
-              onClick={() => setShowTranslation((v) => !v)}
-              aria-label={showTranslation ? t('translation.off') : t('translation.on')}
-              aria-pressed={showTranslation}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-all border ${showTranslation
-                ? 'text-sky-400 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20'
-                : 'text-gray-400 border-white/10 hover:text-white hover:bg-white/10'
-                }`}
-            >
-              <Languages size={13} />
-              {t('translation.label')}
-            </button>
-          )}
+          {/* Translation toggle: list rows and the versions modal (grid) show tags */}
+          <button
+            type="button"
+            onClick={toggleTranslation}
+            aria-label={showTranslation ? t('translation.off') : t('translation.on')}
+            aria-pressed={showTranslation}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs transition-all border ${showTranslation
+              ? 'text-sky-400 border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20'
+              : 'text-gray-400 border-white/10 hover:text-white hover:bg-white/10'
+              }`}
+          >
+            <Languages size={13} />
+            {t('translation.label')}
+          </button>
           <SortDropdown
             value={filters.sort}
             onChange={(v) => setFilters((prev) => ({ ...prev, sort: v }))}
