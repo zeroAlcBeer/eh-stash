@@ -70,6 +70,9 @@ type GalleryDetail struct {
 	TagDisplay map[string]string
 	// TagPaths counts how each tag's canonical name was resolved.
 	TagPaths TagPathCounts
+	// TagsMissing is set when the page has no #taglist at all: the tags are
+	// unknown, not empty. A present but empty #taglist yields Tags = {}.
+	TagsMissing bool
 
 	// Fields previously discarded — captured since 006_detail_extras.
 	FileSize      string // raw "3.54 GiB"
@@ -524,6 +527,8 @@ func ParseDetail(html string) (*GalleryDetail, error) {
 	// Tags
 	if taglist := doc.Find("#taglist"); taglist.Length() > 0 {
 		parseDetailTags(taglist, d)
+	} else {
+		d.TagsMissing = true
 	}
 
 	// Torrent count from #gd5 "Torrent Download (N)"

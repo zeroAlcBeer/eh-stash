@@ -95,20 +95,38 @@ type CommentRow struct {
 	IsUploaderComment bool
 }
 
+// UpsertResult reports what UpsertGalleriesBulk wrote.
+type UpsertResult struct {
+	Written int
+	// Skipped are new galleries not inserted because their detail tags could
+	// not be resolved (GalleryRow.KeepTags without a stored row).
+	Skipped []int64
+}
+
+// SkippedSet returns Skipped as a set.
+func (r UpsertResult) SkippedSet() map[int64]bool {
+	s := make(map[int64]bool, len(r.Skipped))
+	for _, gid := range r.Skipped {
+		s[gid] = true
+	}
+	return s
+}
+
 // UpsertGalleriesBulk writes detail rows in gid order. In the same
 // transaction it locks the existing rows (the embeddings batch locks in the
 // same order), and clears the embedding and score of every gallery whose
 // canonical tag set changed so the embeddings worker recomputes them.
-func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, error) {
+func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (UpsertResult, error) {
+	var res UpsertResult
 	if len(rows) == 0 {
-		return 0, nil
+		return res, nil
 	}
 	rows = append([]GalleryRow(nil), rows...)
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].GID < rows[j].GID })
 
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -118,7 +136,7 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 	}
 	oldTags, err := lockGalleryTags(ctx, tx, gids)
 	if err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
 
 	var full, keep []GalleryRow
@@ -128,6 +146,7 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 		switch {
 		case r.KeepTags && !exists:
 			slog.Warn("[DB   ] new gallery skipped: detail tags unresolved", "gid", r.GID)
+			res.Skipped = append(res.Skipped, r.GID)
 		case r.KeepTags:
 			keep = append(keep, r)
 		default:
@@ -139,17 +158,17 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 	}
 
 	if err := upsertGalleries(ctx, tx, full, true); err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
 	if err := upsertGalleries(ctx, tx, keep, false); err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
 
 	if len(changed) > 0 {
 		if _, err := tx.Exec(ctx, `
 			UPDATE recommended_cache SET tag_embedding = NULL, similarity = NULL, updated_at = NOW()
 			WHERE gid = ANY($1)`, changed); err != nil {
-			return 0, fmt.Errorf("invalidate embeddings: %w", err)
+			return UpsertResult{}, fmt.Errorf("invalidate embeddings: %w", err)
 		}
 	}
 
@@ -173,14 +192,15 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 				` ON CONFLICT (gid) DO NOTHING`,
 			rcArgs...)
 		if err != nil {
-			return 0, fmt.Errorf("upsert recommended_cache: %w", err)
+			return UpsertResult{}, fmt.Errorf("upsert recommended_cache: %w", err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
-	return len(full) + len(keep), nil
+	res.Written = len(full) + len(keep)
+	return res, nil
 }
 
 // lockGalleryTags row-locks the existing galleries among gids in gid order and
@@ -240,7 +260,12 @@ func upsertGalleries(ctx context.Context, tx pgx.Tx, rows []GalleryRow, withTags
 	var args []any
 	idx := 1
 	for _, r := range rows {
-		tagsJSON, _ := json.Marshal(r.Tags)
+		tags := r.Tags
+		if tags == nil {
+			// Never store JSON null: tag queries call jsonb_each on it.
+			tags = map[string][]string{}
+		}
+		tagsJSON, _ := json.Marshal(tags)
 		display := r.TagDisplay
 		if display == nil {
 			display = map[string]string{}

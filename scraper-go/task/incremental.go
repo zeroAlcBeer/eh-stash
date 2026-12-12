@@ -352,8 +352,10 @@ func RunIncrementalSlice(
 	scannedCount += len(listResult.Items)
 	result.Checkpoint.ScannedCount = scannedCount
 
+	upserted, nUnresolved := 0, 0
 	if len(rowsToUpsert) > 0 {
-		if _, err := database.UpsertGalleriesBulk(ctx, rowsToUpsert); err != nil {
+		res, err := UpsertAndFlush(ctx, database, rowsToUpsert, commentBatches)
+		if err != nil {
 			slog.Error("[INCR ] upsert failed",
 				"name", name,
 				"rows", len(rowsToUpsert),
@@ -361,11 +363,15 @@ func RunIncrementalSlice(
 			)
 			return result, fmt.Errorf("upsert galleries: %w", err)
 		}
-		FlushCommentBatches(ctx, database, commentBatches)
+		// Skipped galleries are new ones whose tags did not resolve. They are
+		// still absent from the DB, so the next round fetches them again.
+		upserted, nUnresolved = res.Written, len(res.Skipped)
+		nNew -= nUnresolved
+		result.Stats.New = nNew
 		notify(grouperTrigger)
 	}
 
-	result.Stats.Upserted = len(rowsToUpsert)
+	result.Stats.Upserted = upserted
 
 	slog.Info("[INCR ] page summary",
 		"name", name,
@@ -373,7 +379,8 @@ func RunIncrementalSlice(
 		"new", nNew,
 		"refresh", nRefresh,
 		"skip", nSkip,
-		"upserted", len(rowsToUpsert),
+		"upserted", upserted,
+		"unresolved_new", nUnresolved,
 	)
 
 	result.Pct = pctFor(scannedCount)

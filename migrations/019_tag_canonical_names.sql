@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS tag_canonical_backup (
     PRIMARY KEY (gid, batch)
 );
 
+-- rollback.sql records when it ran; forward.sql rebuilds tag_display of the
+-- rows the previous version re-fetched after that.
+CREATE TABLE IF NOT EXISTS tag_canonical_rollbacks (
+    rolled_back_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS tag_canonical_exceptions (
     gid         BIGINT      NOT NULL,
     batch       TEXT        NOT NULL,
@@ -53,13 +59,17 @@ DECLARE
     v_rows   INTEGER;
     v_left   INTEGER;
 BEGIN
-    -- Temp tables get no statistics on their own; each is analyzed so the
-    -- planner uses hash joins (a semi-join nested loop here is quadratic).
+    -- Temp tables get no statistics on their own. Each is analyzed so the
+    -- planner knows its size instead of rescanning a large table per row
+    -- (a semi-join nested loop over tc_vals took over 15 minutes).
+    --
+    -- Rows whose tags are SQL NULL or not a JSON object are left alone; the
+    -- count is reported below.
     CREATE TEMP TABLE tc_gids ON COMMIT DROP AS
     SELECT DISTINCT g.gid
     FROM eh_galleries g,
-         jsonb_each(g.tags) AS e(key, arr),
-         jsonb_array_elements_text(e.arr) AS t(val)
+         jsonb_each(CASE WHEN jsonb_typeof(g.tags) = 'object' THEN g.tags ELSE '{}'::jsonb END) AS e(key, arr),
+         jsonb_array_elements_text(CASE WHEN jsonb_typeof(e.arr) = 'array' THEN e.arr ELSE '[]'::jsonb END) AS t(val)
     WHERE jsonb_typeof(e.arr) = 'array'
       AND t.val LIKE '% | %'
       AND (p_gids IS NULL OR g.gid = ANY(p_gids));
@@ -86,18 +96,33 @@ BEGIN
          jsonb_array_elements_text(e.arr) WITH ORDINALITY AS t(val, ord);
     ANALYZE tc_vals;
 
-    -- One key, more than one differing text: not rewritten.
+    SELECT COUNT(*) INTO v_left
+    FROM eh_galleries g
+    WHERE g.tags IS NULL OR jsonb_typeof(g.tags) <> 'object';
+    IF v_left > 0 THEN
+        RAISE NOTICE 'tag_canonical_apply(%): % rows with NULL or non-object tags left as they are',
+            p_batch, v_left;
+    END IF;
+
+    -- A gallery where one key would get two different texts is not
+    -- rewritten at all. Every " | " value it keeps is recorded, so the final
+    -- check can account for all of them.
+    CREATE TEMP TABLE tc_conflict_keys ON COMMIT DROP AS
+    SELECT gid, ns, name
+    FROM tc_vals
+    WHERE val LIKE '% | %'
+    GROUP BY gid, ns, name
+    HAVING COUNT(DISTINCT val) > 1;
+    ANALYZE tc_conflict_keys;
+
     INSERT INTO tag_canonical_exceptions (gid, batch, ns, value, reason)
-    SELECT v.gid, p_batch, v.ns, v.val, 'one key, several display texts'
+    SELECT v.gid, p_batch, v.ns, v.val,
+           CASE WHEN k.gid IS NOT NULL THEN 'one key, several display texts'
+                ELSE 'same gallery as a conflicting key' END
     FROM tc_vals v
-    JOIN (
-        SELECT gid, ns, name
-        FROM tc_vals
-        WHERE val LIKE '% | %'
-        GROUP BY gid, ns, name
-        HAVING COUNT(DISTINCT val) > 1
-    ) c USING (gid, ns, name)
-    WHERE v.val LIKE '% | %';
+    LEFT JOIN tc_conflict_keys k USING (gid, ns, name)
+    WHERE v.val LIKE '% | %'
+      AND v.gid IN (SELECT gid FROM tc_conflict_keys);
 
     DELETE FROM tc_vals v
     WHERE EXISTS (SELECT 1 FROM tag_canonical_exceptions x
@@ -157,8 +182,8 @@ BEGIN
 
     SELECT COUNT(*) INTO v_left
     FROM eh_galleries g,
-         jsonb_each(g.tags) AS e(key, arr),
-         jsonb_array_elements_text(e.arr) AS t(val)
+         jsonb_each(CASE WHEN jsonb_typeof(g.tags) = 'object' THEN g.tags ELSE '{}'::jsonb END) AS e(key, arr),
+         jsonb_array_elements_text(CASE WHEN jsonb_typeof(e.arr) = 'array' THEN e.arr ELSE '[]'::jsonb END) AS t(val)
     WHERE jsonb_typeof(e.arr) = 'array'
       AND t.val LIKE '% | %'
       AND (p_gids IS NULL OR g.gid = ANY(p_gids))
@@ -173,6 +198,7 @@ BEGIN
     DROP TABLE tc_new;
     DROP TABLE tc_dedup;
     DROP TABLE tc_vals;
+    DROP TABLE tc_conflict_keys;
     DROP TABLE tc_gids;
     RETURN v_rows;
 END;

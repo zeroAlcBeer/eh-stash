@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -354,7 +355,7 @@ func TestTagCanonicalWriteEmbeddingsSkipsChangedTags(t *testing.T) {
 		t.Fatal(err)
 	}
 	written, err := d.writeEmbeddings(ctx, []int64{20, 21},
-		[]string{"{1:1}/65536", "{2:1}/65536"}, []string{s20, s21})
+		[]string{"{1:1}/65536", "{2:1}/65536"}, []*string{&s20, &s21})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +378,7 @@ func TestTagCanonicalWriteEmbeddingsAtomicWithScores(t *testing.T) {
 	exec(t, d, `CREATE FUNCTION fail_score() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN IF NEW.similarity IS NOT NULL THEN RAISE EXCEPTION 'injected'; END IF; RETURN NEW; END $$`)
 	exec(t, d, `CREATE TRIGGER fail_score BEFORE UPDATE ON recommended_cache FOR EACH ROW EXECUTE FUNCTION fail_score()`)
-	if _, err := d.writeEmbeddings(ctx, []int64{30}, []string{"{1:1}/65536"}, []string{s30}); err == nil {
+	if _, err := d.writeEmbeddings(ctx, []int64{30}, []string{"{1:1}/65536"}, []*string{&s30}); err == nil {
 		t.Fatal("expected injected failure")
 	}
 	if scalar[bool](t, d, `SELECT tag_embedding IS NOT NULL FROM recommended_cache WHERE gid = 30`) {
@@ -385,7 +386,7 @@ func TestTagCanonicalWriteEmbeddingsAtomicWithScores(t *testing.T) {
 	}
 
 	exec(t, d, `DROP TRIGGER fail_score ON recommended_cache`)
-	written, err := d.writeEmbeddings(ctx, []int64{30}, []string{"{1:1}/65536"}, []string{s30})
+	written, err := d.writeEmbeddings(ctx, []int64{30}, []string{"{1:1}/65536"}, []*string{&s30})
 	if err != nil || len(written) != 1 {
 		t.Fatalf("retry: written=%v err=%v", written, err)
 	}
@@ -397,12 +398,130 @@ func TestTagCanonicalWriteEmbeddingsAtomicWithScores(t *testing.T) {
 	seedGallery(t, d, 31, `{"artist":["a"]}`)
 	exec(t, d, `UPDATE user_profile SET embedding = NULL WHERE id = 1`)
 	s31 := scalar[string](t, d, `SELECT tags::text FROM eh_galleries WHERE gid = 31`)
-	written, err = d.writeEmbeddings(ctx, []int64{31}, []string{"{1:1}/65536"}, []string{s31})
+	written, err = d.writeEmbeddings(ctx, []int64{31}, []string{"{1:1}/65536"}, []*string{&s31})
 	if err != nil || len(written) != 1 {
 		t.Fatalf("no-profile batch: written=%v err=%v", written, err)
 	}
 	pending := scalar[int](t, d, `SELECT COUNT(*) FROM recommended_cache WHERE tag_embedding IS NULL`)
 	if pending != 0 {
 		t.Errorf("pending after no-profile batch = %d, want 0", pending)
+	}
+}
+
+func TestTagCanonicalMigrationConflictGalleryAndNullTags(t *testing.T) {
+	d := testDB(t)
+	migrate(t, d, "018_drop_thumb_queue.sql")
+	seedGallery(t, d, 1, `{"artist":["abc | alias1","abc | alias2","xyz | alias3"]}`)
+	seedGallery(t, d, 2, `{"artist":["2t | navier haruka 2t"]}`)
+	seedGallery(t, d, 3, `null`)
+	exec(t, d, `INSERT INTO eh_galleries (gid, token, title, tags, is_active) VALUES (4, 'tok', 't', NULL, TRUE)`)
+	migrate(t, d, "019_tag_canonical_names.sql")
+
+	if tags, _ := galleryTags(t, d, 1); !reflect.DeepEqual(tags, map[string][]string{"artist": {"abc | alias1", "abc | alias2", "xyz | alias3"}}) {
+		t.Errorf("conflict gallery rewritten: %v", tags)
+	}
+	rows, err := d.pool.Query(context.Background(),
+		`SELECT value, reason FROM tag_canonical_exceptions WHERE gid = 1 ORDER BY value`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for rows.Next() {
+		var v, r string
+		_ = rows.Scan(&v, &r)
+		got = append(got, v+" / "+r)
+	}
+	rows.Close()
+	want := []string{
+		"abc | alias1 / one key, several display texts",
+		"abc | alias2 / one key, several display texts",
+		"xyz | alias3 / same gallery as a conflicting key",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("exceptions = %v, want %v", got, want)
+	}
+	if tags, _ := galleryTags(t, d, 2); !reflect.DeepEqual(tags, map[string][]string{"artist": {"2t"}}) {
+		t.Errorf("normal gallery not rewritten: %v", tags)
+	}
+	if v := scalar[string](t, d, `SELECT tags::text FROM eh_galleries WHERE gid = 3`); v != "null" {
+		t.Errorf("JSON null row changed: %s", v)
+	}
+	if !scalar[bool](t, d, `SELECT tags IS NULL FROM eh_galleries WHERE gid = 4`) {
+		t.Error("SQL NULL row changed")
+	}
+
+	// The vocabulary rebuild and profile skip rows without object tags.
+	if _, _, err := d.RebuildVocabulary(context.Background()); err != nil {
+		t.Errorf("RebuildVocabulary with null tags: %v", err)
+	}
+	if err := d.RebuildUserProfile(context.Background()); err != nil {
+		t.Errorf("RebuildUserProfile with null tags: %v", err)
+	}
+}
+
+func TestTagCanonicalForwardRebuildsDisplayOfRefetchedRows(t *testing.T) {
+	d := testDB(t)
+	migrate(t, d, "018_drop_thumb_queue.sql")
+	seedGallery(t, d, 1, `{"a":["x | X"]}`) // alias disappears while rolled back
+	seedGallery(t, d, 2, `{"a":["y | Y"]}`) // alias changes while rolled back
+	seedGallery(t, d, 3, `{"a":["z | Z"]}`) // not re-fetched
+	migrate(t, d, "019_tag_canonical_names.sql")
+	runScript(t, d, "rollback.sql")
+
+	// The previous version re-fetches gids 1 and 2; it writes link texts and
+	// last_synced_at but never tag_display.
+	time.Sleep(20 * time.Millisecond)
+	exec(t, d, `UPDATE eh_galleries SET tags = '{"a":["x"]}', last_synced_at = NOW() WHERE gid = 1`)
+	exec(t, d, `UPDATE eh_galleries SET tags = '{"a":["y | Y2"]}', last_synced_at = NOW() WHERE gid = 2`)
+	runScript(t, d, "forward.sql")
+
+	cases := []struct {
+		gid  int64
+		tags map[string][]string
+		disp map[string]string
+	}{
+		{1, map[string][]string{"a": {"x"}}, map[string]string{}},
+		{2, map[string][]string{"a": {"y"}}, map[string]string{"a:y": "y | Y2"}},
+		{3, map[string][]string{"a": {"z"}}, map[string]string{"a:z": "z | Z"}},
+	}
+	for _, c := range cases {
+		tags, disp := galleryTags(t, d, c.gid)
+		if disp == nil {
+			disp = map[string]string{}
+		}
+		if !reflect.DeepEqual(tags, c.tags) || !reflect.DeepEqual(disp, c.disp) {
+			t.Errorf("gid %d: tags=%v display=%v, want %v %v", c.gid, tags, disp, c.tags, c.disp)
+		}
+	}
+}
+
+func TestTagCanonicalUpsertNeverWritesJSONNull(t *testing.T) {
+	d := testDB(t)
+	migrate(t, d, "019_tag_canonical_names.sql")
+	if _, err := d.UpsertGalleriesBulk(context.Background(), []GalleryRow{{GID: 40, Token: "tok", IsActive: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if v := scalar[string](t, d, `SELECT tags::text FROM eh_galleries WHERE gid = 40`); v != "{}" {
+		t.Errorf("nil tags stored as %s, want {}", v)
+	}
+}
+
+func TestTagCanonicalEmbedBatchWithSQLNullTags(t *testing.T) {
+	d := testDB(t)
+	ctx := context.Background()
+	migrate(t, d, "019_tag_canonical_names.sql")
+	seedGallery(t, d, 50, `{"artist":["a"]}`)
+	exec(t, d, `INSERT INTO eh_galleries (gid, token, title, tags, is_active) VALUES (51, 'tok', 't', NULL, TRUE)`)
+	exec(t, d, `INSERT INTO recommended_cache (gid) VALUES (51)`)
+	exec(t, d, `INSERT INTO tag_vocabulary (dim, namespace, tag, idf, type_weight) VALUES (0, 'artist', 'a', 1, 1)`)
+	exec(t, d, `UPDATE tag_vocabulary_meta SET dim_count = 1, active_count = 1`)
+
+	gids, err := d.EmbedGalleriesBatch(ctx, 500)
+	if err != nil {
+		t.Fatalf("EmbedGalleriesBatch: %v", err)
+	}
+	sort.Slice(gids, func(i, j int) bool { return gids[i] < gids[j] })
+	if !reflect.DeepEqual(gids, []int64{50, 51}) {
+		t.Errorf("embedded = %v, want [50 51]", gids)
 	}
 }

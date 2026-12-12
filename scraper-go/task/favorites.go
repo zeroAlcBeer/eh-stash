@@ -134,15 +134,22 @@ func RunFavoritesOnce(
 				})
 			}
 
+			written := 0
 			if len(rowsToUpsert) > 0 {
-				if _, err := database.UpsertGalleriesBulk(ctx, rowsToUpsert); err != nil {
+				res, err := UpsertAndFlush(ctx, database, rowsToUpsert, commentBatches)
+				if err != nil {
 					slog.Error(fmt.Sprintf("[FAV  ] [%s] upsert failed", name), "error", err)
 				} else {
-					FlushCommentBatches(ctx, database, commentBatches)
+					written = res.Written
+					// Same as a failed fetch: skipped for the rest of this run,
+					// retried on the next one.
+					for _, gid := range res.Skipped {
+						failedGIDs[gid] = true
+					}
 					notify(signals.GrouperTrigger)
 				}
 			}
-			slog.Info(fmt.Sprintf("[FAV  ] [%s] backfilled %d missing galleries", name, len(rowsToUpsert)))
+			slog.Info(fmt.Sprintf("[FAV  ] [%s] backfilled %d missing galleries", name, written))
 		}
 
 		for _, item := range listResult.Items {

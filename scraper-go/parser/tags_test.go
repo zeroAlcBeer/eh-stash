@@ -102,3 +102,21 @@ func TestSplitCanonical(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDetailTagsMissingVersusEmpty(t *testing.T) {
+	missing, err := ParseDetail(`<html><body><div class="gm"><div id="gn">T</div></div></body></html>`)
+	if err != nil || missing == nil {
+		t.Fatalf("ParseDetail: %v", err)
+	}
+	if !missing.TagsMissing || missing.Tags != nil {
+		t.Errorf("no #taglist: TagsMissing=%v Tags=%v, want true / nil", missing.TagsMissing, missing.Tags)
+	}
+
+	empty, err := ParseDetail(`<html><body><div class="gm"><div id="gn">T</div><div id="taglist"><table></table></div></div></body></html>`)
+	if err != nil || empty == nil {
+		t.Fatalf("ParseDetail: %v", err)
+	}
+	if empty.TagsMissing || empty.Tags == nil || len(empty.Tags) != 0 {
+		t.Errorf("empty #taglist: TagsMissing=%v Tags=%v, want false / {}", empty.TagsMissing, empty.Tags)
+	}
+}

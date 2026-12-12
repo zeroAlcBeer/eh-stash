@@ -35,4 +35,8 @@ ORDER BY r.gid;
 
 SELECT tag_canonical_reset_recommendations(FALSE);
 
+-- From here on the previous version rewrites tags without tag_display;
+-- forward.sql rebuilds the display map of rows synced after this point.
+INSERT INTO tag_canonical_rollbacks DEFAULT VALUES;
+
 COMMIT;

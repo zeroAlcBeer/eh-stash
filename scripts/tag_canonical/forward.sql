@@ -13,6 +13,14 @@
 
 BEGIN;
 
+-- Rows the previous version re-fetched since the last rollback: their
+-- display entries are stale (an alias may have changed or gone). Clear them;
+-- the rewrite below rebuilds the map from their current link texts.
+UPDATE eh_galleries
+SET tag_display = '{}'::jsonb
+WHERE tag_display <> '{}'::jsonb
+  AND last_synced_at > (SELECT MAX(rolled_back_at) FROM tag_canonical_rollbacks);
+
 SELECT tag_canonical_apply('forward-' || to_char(clock_timestamp(), 'YYYYMMDD"T"HH24MISS'));
 
 -- Drop display entries whose tag is no longer stored (left over from rows the
@@ -22,7 +30,7 @@ SET tag_display = COALESCE((
         SELECT jsonb_object_agg(d.key, d.value)
         FROM jsonb_each(g.tag_display) AS d(key, value)
         WHERE EXISTS (
-            SELECT 1 FROM jsonb_each(g.tags) AS e(ns, arr), jsonb_array_elements_text(e.arr) AS t(name)
+            SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(g.tags) = 'object' THEN g.tags ELSE '{}'::jsonb END) AS e(ns, arr), jsonb_array_elements_text(CASE WHEN jsonb_typeof(e.arr) = 'array' THEN e.arr ELSE '[]'::jsonb END) AS t(name)
             WHERE jsonb_typeof(e.arr) = 'array' AND e.ns || ':' || t.name = d.key)
     ), '{}'::jsonb)
 WHERE g.tag_display <> '{}'::jsonb;

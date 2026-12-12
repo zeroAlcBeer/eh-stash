@@ -185,18 +185,26 @@ func RunFullSlice(
 		})
 	}
 
-	result.Stats = FullSliceStats{Items: len(listResult.Items), Upserted: len(rowsToUpsert), Deleted: nDeleted}
-
-	slog.Info(fmt.Sprintf("[FULL ] [%s] page_items=%d upsert=%d deleted=%d",
-		name, len(listResult.Items), len(rowsToUpsert), nDeleted))
-
+	upserted := 0
 	if len(rowsToUpsert) > 0 {
-		if _, err := database.UpsertGalleriesBulk(ctx, rowsToUpsert); err != nil {
+		res, err := UpsertAndFlush(ctx, database, rowsToUpsert, commentBatches)
+		if err != nil {
 			return result, fmt.Errorf("upsert galleries: %w", err)
 		}
-		FlushCommentBatches(ctx, database, commentBatches)
+		upserted = res.Written
+		if len(res.Skipped) > 0 {
+			// The cursor moves past this page, so a full pass does not come
+			// back to these; incremental or a later full pass picks them up.
+			slog.Warn(fmt.Sprintf("[FULL ] [%s] new galleries skipped, tags unresolved", name),
+				"gids", res.Skipped)
+		}
 		notify(grouperTrigger)
 	}
+
+	result.Stats = FullSliceStats{Items: len(listResult.Items), Upserted: upserted, Deleted: nDeleted}
+
+	slog.Info(fmt.Sprintf("[FULL ] [%s] page_items=%d upsert=%d deleted=%d",
+		name, len(listResult.Items), upserted, nDeleted))
 
 	if len(listResult.Items) == 0 || listResult.NextCursor == nil {
 		result.ExitReason = "END"

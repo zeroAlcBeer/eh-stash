@@ -218,8 +218,8 @@ func (d *DB) RebuildVocabulary(ctx context.Context) (int, int, error) {
 	qRows, err := tx.Query(ctx, `
 		SELECT t.ns, tag_value, COUNT(DISTINCT g.gid)::BIGINT AS df
 		FROM eh_galleries g,
-		     jsonb_each(g.tags) AS t(ns, vals),
-		     jsonb_array_elements_text(vals) AS tag_value
+		     jsonb_each(CASE WHEN jsonb_typeof(g.tags) = 'object' THEN g.tags ELSE '{}'::jsonb END) AS t(ns, vals),
+		     jsonb_array_elements_text(CASE WHEN jsonb_typeof(vals) = 'array' THEN vals ELSE '[]'::jsonb END) AS tag_value
 		WHERE g.is_active = TRUE
 		GROUP BY t.ns, tag_value
 		HAVING COUNT(DISTINCT g.gid) >= $1
@@ -362,7 +362,7 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 
 	type galleryTags struct {
 		GID  int64
-		Raw  string // tags as read, compared again at write-back
+		Raw  *string // tags as read (nil for SQL NULL), compared again at write-back
 		Tags map[string][]string
 	}
 	var pending []galleryTags
@@ -373,7 +373,11 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 			rows.Close()
 			return nil, err
 		}
-		gt := galleryTags{GID: gid, Raw: string(tagsJSON)}
+		gt := galleryTags{GID: gid}
+		if tagsJSON != nil {
+			raw := string(tagsJSON)
+			gt.Raw = &raw
+		}
 		_ = json.Unmarshal(tagsJSON, &gt.Tags)
 		pending = append(pending, gt)
 	}
@@ -387,7 +391,7 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 
 	gids := make([]int64, len(pending))
 	vecs := make([]string, len(pending))
-	snaps := make([]string, len(pending))
+	snaps := make([]*string, len(pending))
 	for i, gt := range pending {
 		snaps[i] = gt.Raw
 		entries := make([]sparseEntry, 0, 16)
@@ -416,7 +420,7 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 // does) and writes only rows whose tags still equal the snapshot the vectors
 // were computed from and whose embedding is still pending; the rest are left
 // for a later batch. Vectors and scores commit or roll back together.
-func (d *DB) writeEmbeddings(ctx context.Context, gids []int64, vecs, snaps []string) ([]int64, error) {
+func (d *DB) writeEmbeddings(ctx context.Context, gids []int64, vecs []string, snaps []*string) ([]int64, error) {
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -582,8 +586,8 @@ func (d *DB) RebuildUserProfile(ctx context.Context) error {
 			SELECT t.ns, tag_value, COUNT(*)::INT AS cnt
 			FROM user_favorites f
 			JOIN eh_galleries g ON g.gid = f.gid,
-			     jsonb_each(g.tags) AS t(ns, vals),
-			     jsonb_array_elements_text(vals) AS tag_value
+			     jsonb_each(CASE WHEN jsonb_typeof(g.tags) = 'object' THEN g.tags ELSE '{}'::jsonb END) AS t(ns, vals),
+			     jsonb_array_elements_text(CASE WHEN jsonb_typeof(vals) = 'array' THEN vals ELSE '[]'::jsonb END) AS tag_value
 			WHERE g.is_active = TRUE
 			GROUP BY t.ns, tag_value
 		) tf

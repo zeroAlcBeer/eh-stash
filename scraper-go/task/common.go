@@ -158,7 +158,11 @@ func BuildUpsertRow(gid int64, token string, detail *parser.GalleryDetail, isAct
 		}
 	}
 
-	logTagPaths(gid, detail.TagPaths)
+	if detail.TagsMissing {
+		slog.Warn("[TAGS ] detail page has no #taglist; stored tags kept", "gid", gid)
+	} else {
+		logTagPaths(gid, detail.TagPaths)
+	}
 
 	return db.GalleryRow{
 		GID:          gid,
@@ -177,7 +181,7 @@ func BuildUpsertRow(gid int64, token string, detail *parser.GalleryDetail, isAct
 		Thumb:        detail.Thumb,
 		Tags:         detail.Tags,
 		TagDisplay:   detail.TagDisplay,
-		KeepTags:     detail.TagPaths.Unresolved > 0,
+		KeepTags:     detail.TagsMissing || detail.TagPaths.Unresolved > 0,
 		IsActive:     isActive,
 
 		FileSize:      detail.FileSize,
@@ -223,6 +227,24 @@ type CommentBatch struct {
 // FlushCommentBatches calls ReplaceCommentsForGID for each batch. Errors are
 // logged but not returned — comment persistence is best-effort and must not
 // block the gallery upsert pipeline.
+// UpsertAndFlush writes gallery rows, then the comments of the rows actually
+// written: a skipped new gallery has no row for its comments to reference.
+func UpsertAndFlush(ctx context.Context, database *db.DB, rows []db.GalleryRow, batches []CommentBatch) (db.UpsertResult, error) {
+	res, err := database.UpsertGalleriesBulk(ctx, rows)
+	if err != nil {
+		return res, err
+	}
+	skipped := res.SkippedSet()
+	kept := batches[:0:0]
+	for _, b := range batches {
+		if !skipped[b.GID] {
+			kept = append(kept, b)
+		}
+	}
+	FlushCommentBatches(ctx, database, kept)
+	return res, nil
+}
+
 func FlushCommentBatches(ctx context.Context, database *db.DB, batches []CommentBatch) {
 	for _, b := range batches {
 		if err := database.ReplaceCommentsForGID(ctx, b.GID, b.Comments); err != nil {
