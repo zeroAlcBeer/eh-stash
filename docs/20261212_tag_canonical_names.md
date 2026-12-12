@@ -78,14 +78,25 @@
 
 ## 方案
 
-### 0. 动代码前的只读核对（用 Ego 查看真实 HTML）
+### 0. 动代码前的只读核对（2026-12-12 已完成）
 
-1. 拆分规则：parody、character、cosplayer、group、language 各挑几个高频标签，对照详情页的 `id` 或 `onclick`，确认「 | 前面那段 = 标签名」。
-2. misc：列表上的 `title` 是 `misc:…`，还是不带命名空间。
-3. `id` 里的下划线：标签名本身含下划线时，`id` 里怎么表示，和空格怎么区分。
-4. `onclick` 的转义：标签名里有单引号、反斜杠、HTML 实体时是什么样子。
+用 Ego 打开 e-hentai.org 的真实页面，请求经代理发出，一共 14 次：11 个详情页，其中 2 个显示已下架或不可用；3 次列表请求。看到的结构和 exhentai 是同一套。另外在数据库上跑了只读查询。
 
-核对的结果写进这份文档。核对不了或有例外的，写进第 4 节的例外清单。
+1. **拆分规则成立**。character（`gudao | ritsuka fujimaru`）、cosplayer（`kalinka fox | christina fink`）、group（`amuai okashi seisakusho | amulai sweet factory`）、parody（`pokemon | pocket monsters`）、artist（`ere 2 earo | kinokoya`，以及之前核对过的 `2t`）这几个样本，「 | 」前面那段都等于 `onclick` 里的标签名。
+
+   language 的样本里，数据库存的是 `japanese | definition revised please read the wiki`，而现在页面上显示的只是 `japanese`。说明显示文字会随时间变化，但前面那段仍然是标签名。
+2. **`id` 和 `onclick` 一致**。126 个详情标签全部满足以下几点：
+   - `id` = `td_` + `onclick` 参数，参数里的空格换成 `_`；
+   - 行标题 = 命名空间；
+   - 链接的 HTML 和文字相同，没有转义实体；
+   - 每个标签都有 `onclick`。
+3. **字符集**。全库标签名（「 | 」前面那段）只出现 `a-z`、`0-9`、空格、`-`、`.`，没有下划线、引号、反斜杠和 `&`。所以 `id` 里的 `_` 换回空格不会有歧义，目前也不存在转义问题。代码仍然按通用规则处理 `onclick` 的转义。
+4. **misc 和命名空间**：
+   - 详情页每一行都有行标题，一共见到 12 种：language、parody、character、artist、group、cosplayer、male、female、mixed、other、reclass、location、temp。parser 里「行标题为空就记为 misc」这条分支，实际不会走到。数据库里也没有 misc 命名空间。
+   - 列表页 265 个标签，`title` 全都是 `命名空间:标签名` 的格式，**只有 1 个例外**：`title=":hatsuka ringo"`，命名空间是空的，而同一画廊的详情页里是 `artist:hatsuka ringo`。所以列表的命名空间为空时，只按标签名比较（见第 3 节）。
+   - 列表上标签的 class 只有 `gt` 和 `gtl` 两种。
+
+结论：回填规则不需要例外。例外表仍然保留，用来记录迁移时发现的冲突。
 
 ### 1. 数据模型
 
@@ -102,12 +113,12 @@
 - 每个画廊记录这三条路径各用了多少次，写进日志。
 - 三条路径都确认不了的标签，不要把显示文字当成标签名写进去：保留这个画廊原来存的值，记一条解析失败的日志，让问题能被看到。
 - 显示文字仍然取 `a` 的文字；和标签名不一样时，写进 `tag_display`。
-- **列表页**：`VisibleTags` 改为取 `title`，得到 `命名空间:标签名`。只有第 0 步确认列表上确实不带命名空间（比如 misc）时，才退回按文字比较。
+- **列表页**：`VisibleTags` 改为取 `title`，得到 `命名空间:标签名`，命名空间可能为空。没有 `title` 时退回取文字，命名空间记为空。
 - `GalleryDetail` 增加 `TagDisplay map[string]string`，`BuildUpsertRow` 和 `UpsertGalleriesBulk` 把它写进 `tag_display`。
 
 ### 3. 刷新判断，以及标签变化后让推荐向量失效
 
-- `shouldRefreshFromList` 改为比较 `命名空间:标签名` 的集合。评分比较不变。
+- `shouldRefreshFromList` 改为比较 `命名空间:标签名` 的集合。列表 `title` 的命名空间为空时（例如 `:hatsuka ringo`），只要详情里任何一个命名空间有同名标签，就算已经存在。评分比较不变。
 - 「item refresh」的日志加上触发原因：`rating`、`tag_missing`，或者两者都有，供第 6 节验收统计。
 - `UpsertGalleriesBulk` 在同一个事务里，比较新旧两份规范标签集合（不看顺序，也不看显示文字）。集合变了，就把这个画廊在 `recommended_cache` 里的 `tag_embedding` 和 `similarity` 置空，批处理会按新标签重新计算。只是顺序变了、或者只是显示文字变了，不重算。
 - 新标签还不在词表里时，单个画廊重算不会新增维度，要等下一次重建词表。下一次什么时候重建，在第 7 节里列为待确认项。
@@ -169,7 +180,7 @@ scraper 现在没有接数据库的测试。涉及 migration 和 upsert 的测�
 
 | 场景 | 应验证的结果 |
 |---|---|
-| 照真实结构写的列表和详情 HTML：`title`、`onclick`、`id`、别名、说明、misc、转义字符 | 规范名和列表一致；三条解析路径的计数正确；确认不了的标签不写入显示文字，有解析失败日志 |
+| 照真实结构写的列表和详情 HTML：`title`（包括命名空间为空的 `:name`）、`onclick`、`id`、别名、说明、转义字符 | 规范名和列表一致；三条解析路径的计数正确；确认不了的标签不写入显示文字，有解析失败日志 |
 | `shouldRefreshFromList` 表驱动测试 | 带别名的标签不触发刷新；新增标签会触发；同名不同命名空间能区分；评分差在 0.5 以内不触发；日志记下触发原因 |
 | 带非零 `dim_count`、旧向量和旧分数的数据库执行 019 | 维度从 0 分配；旧向量和旧分数不再参与计算；标记已写入 |
 | 词表提交后强制中断再启动；另测画像重建失败后重试；另测没有收藏 | 不用再次清空词表，就能恢复画像和分数；没有收藏时能正常结束并清除标记 |
@@ -179,10 +190,9 @@ scraper 现在没有接数据库的测试。涉及 migration 和 upsert 的测�
 
 ## 待确认
 
-1. 第 0 步的四项 HTML 核对。
-2. 「推荐重建待完成」标记放在哪里：`tag_vocabulary_meta` 加一列，还是放进 `app_settings`。
-3. 第 3 节新出现的标签什么时候进词表：词表从 2026-05-23 起就没有重建过。是在这次一起加一个定期重建，还是另开 issue。
-4. 剩下 12% 反复刷新的原因：这次先加上刷新原因的日志，有了数据之后另开 issue。
+1. 「推荐重建待完成」标记放在哪里：`tag_vocabulary_meta` 加一列，还是放进 `app_settings`。
+2. 第 3 节新出现的标签什么时候进词表：词表从 2026-05-23 起就没有重建过。是在这次一起加一个定期重建，还是另开 issue。
+3. 剩下 12% 反复刷新的原因：这次先加上刷新原因的日志，有了数据之后另开 issue。
 
 ## 不做
 
