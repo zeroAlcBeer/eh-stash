@@ -211,7 +211,8 @@ func RunRefreshDetailBatch(
 	// Persist successful rows even when a later request in the same batch is
 	// banned. Otherwise work completed before the ban would be lost.
 	if len(rowsToUpsert) > 0 {
-		if _, err := database.UpsertGalleriesBulk(ctx, rowsToUpsert); err != nil {
+		// Candidates are stored galleries, so none is skipped as new.
+		if _, err := UpsertAndFlush(ctx, database, rowsToUpsert, commentBatches); err != nil {
 			slog.Error("[RFRSH] upsert failed",
 				"name", name,
 				"rows", len(rowsToUpsert),
@@ -219,7 +220,6 @@ func RunRefreshDetailBatch(
 			)
 			return result, fmt.Errorf("upsert galleries: %w", err)
 		}
-		FlushCommentBatches(ctx, database, commentBatches)
 		notify(grouperTrigger)
 	}
 

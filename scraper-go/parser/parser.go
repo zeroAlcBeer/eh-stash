@@ -9,11 +9,15 @@ import (
 )
 
 var (
-	gidTokenRE     = regexp.MustCompile(`/g/(\d+)/([a-f0-9]+)/`)
-	nextCursorRE   = regexp.MustCompile(`[?&]next=([^&"\s]+)`)
-	ratingRE       = regexp.MustCompile(`([0-5](?:\.\d+)?)`)
-	totalCountRE   = regexp.MustCompile(`Found\s+(?:about\s+)?([\d,]+)\s+results`)
-	tagClassRE     = regexp.MustCompile(`^gt`)
+	gidTokenRE   = regexp.MustCompile(`/g/(\d+)/([a-f0-9]+)/`)
+	nextCursorRE = regexp.MustCompile(`[?&]next=([^&"\s]+)`)
+	ratingRE     = regexp.MustCompile(`([0-5](?:\.\d+)?)`)
+	totalCountRE = regexp.MustCompile(`Found\s+(?:about\s+)?([\d,]+)\s+results`)
+	tagClassRE   = regexp.MustCompile(`^gt`)
+	// toggle_tagmenu(<id>,'<namespace>:<tag>',this) on each detail tag link;
+	// the quoted argument is the canonical tag, unlike the link text, which
+	// may append aliases or notes ("2t | navier haruka 2t").
+	tagMenuArgRE   = regexp.MustCompile(`toggle_tagmenu\(\s*\d+\s*,\s*'((?:[^'\\]|\\.)*)'`)
 	bgPosRE        = regexp.MustCompile(`background-position\s*:\s*(-?\d+)px\s+(-?\d+)px`)
 	spaceRE        = regexp.MustCompile(`\s+`)
 	thumbURLRE     = regexp.MustCompile(`url\((.+?)\)`)
@@ -27,11 +31,14 @@ var (
 )
 
 type GalleryListItem struct {
-	GID         int64
-	Token       string
-	Title       string
-	RatingSig   string
-	RatingEst   *float64
+	GID       int64
+	Token     string
+	Title     string
+	RatingSig string
+	RatingEst *float64
+	// VisibleTags are canonical "namespace:tag" keys from each tag's title
+	// attribute. The namespace is empty when the list omits it (seen as
+	// title=":tag"), or when only the tag text was available.
 	VisibleTags []string
 	FavoritedAt *string
 	IsDeleted   bool
@@ -58,20 +65,38 @@ type GalleryDetail struct {
 	FavCount     int
 	CommentCount int
 	Tags         map[string][]string
+	// TagDisplay maps "namespace:tag" to the link text when it differs from
+	// the tag name (aliases or notes appended after " | ").
+	TagDisplay map[string]string
+	// TagPaths counts how each tag's canonical name was resolved.
+	TagPaths TagPathCounts
+	// TagsMissing is set when the page has no #taglist at all: the tags are
+	// unknown, not empty. A present but empty #taglist yields Tags = {}.
+	TagsMissing bool
 
 	// Fields previously discarded — captured since 006_detail_extras.
-	FileSize      string  // raw "3.54 GiB"
-	FileSizeBytes *int64  // parsed numeric bytes
-	Visible       string  // "Yes" | "No (Replaced)" | ...
-	ParentGID     *int64  // gid extracted from Parent: link
-	TorrentCount  int     // "Torrent Download (N)"
-	IsExpunged    bool    // visible contains "Replaced" or expunged banner
+	FileSize      string // raw "3.54 GiB"
+	FileSizeBytes *int64 // parsed numeric bytes
+	Visible       string // "Yes" | "No (Replaced)" | ...
+	ParentGID     *int64 // gid extracted from Parent: link
+	TorrentCount  int    // "Torrent Download (N)"
+	IsExpunged    bool   // visible contains "Replaced" or expunged banner
 	Comments      []Comment
+}
+
+// TagPathCounts records which source gave each detail tag its canonical name.
+// Unresolved tags are left out of Tags; a detail with Unresolved > 0 must not
+// be written as a complete tag set.
+type TagPathCounts struct {
+	Onclick    int
+	ID         int
+	Split      int
+	Unresolved int
 }
 
 // Comment is a single user comment from the gallery detail page.
 type Comment struct {
-	Index             int    // 0-based position on the page
+	Index             int // 0-based position on the page
 	Author            string
 	AuthorURL         string
 	PostedAt          string // raw "26 June 2026, 15:56"
@@ -163,9 +188,8 @@ func extractVisibleTags(sel *goquery.Selection) []string {
 		}
 		for _, c := range strings.Fields(classes) {
 			if tagClassRE.MatchString(c) {
-				text := strings.ToLower(normalizeText(node.Text()))
-				if text != "" && len(text) <= 80 {
-					tags[text] = struct{}{}
+				if key := listTagKey(node); key != "" {
+					tags[key] = struct{}{}
 				}
 				return
 			}
@@ -176,7 +200,7 @@ func extractVisibleTags(sel *goquery.Selection) []string {
 		return mapKeys(tags)
 	}
 
-	// Fallback: f_search links
+	// Fallback: f_search links (no namespace available)
 	sel.Find("a[href]").Each(func(_ int, a *goquery.Selection) {
 		href, _ := a.Attr("href")
 		if !strings.Contains(href, "f_search=") {
@@ -189,9 +213,25 @@ func extractVisibleTags(sel *goquery.Selection) []string {
 		if text == "archive download" || text == "torrent download" {
 			return
 		}
-		tags[text] = struct{}{}
+		tags[":"+text] = struct{}{}
 	})
 	return mapKeys(tags)
+}
+
+// listTagKey returns "namespace:tag" for a list tag element, preferring its
+// title attribute. Without a usable title it falls back to ":" + text.
+func listTagKey(node *goquery.Selection) string {
+	if title, ok := node.Attr("title"); ok {
+		title = strings.ToLower(normalizeText(title))
+		if i := strings.Index(title, ":"); i >= 0 && strings.TrimSpace(title[i+1:]) != "" {
+			return strings.TrimSpace(title[:i]) + ":" + strings.TrimSpace(title[i+1:])
+		}
+	}
+	text := strings.ToLower(normalizeText(node.Text()))
+	if text == "" || len(text) > 80 {
+		return ""
+	}
+	return ":" + text
 }
 
 func ParseGalleryList(html string) (*ListResult, error) {
@@ -485,29 +525,10 @@ func ParseDetail(html string) (*GalleryDetail, error) {
 	}
 
 	// Tags
-	taglist := doc.Find("#taglist")
-	if taglist.Length() > 0 {
-		d.Tags = make(map[string][]string)
-		taglist.Find("tr").Each(func(_ int, tr *goquery.Selection) {
-			tds := tr.Find("td")
-			if tds.Length() < 2 {
-				return
-			}
-			ns := strings.TrimRight(strings.TrimSpace(tds.First().Text()), ":")
-			if ns == "" {
-				ns = "misc"
-			}
-			var tagValues []string
-			tds.Last().Find("div a").Each(func(_ int, a *goquery.Selection) {
-				t := strings.TrimSpace(a.Text())
-				if t != "" {
-					tagValues = append(tagValues, t)
-				}
-			})
-			if len(tagValues) > 0 {
-				d.Tags[ns] = tagValues
-			}
-		})
+	if taglist := doc.Find("#taglist"); taglist.Length() > 0 {
+		parseDetailTags(taglist, d)
+	} else {
+		d.TagsMissing = true
 	}
 
 	// Torrent count from #gd5 "Torrent Download (N)"
@@ -603,4 +624,105 @@ func parseFileSizeBytes(s string) *int64 {
 	}
 	n := int64(bytes)
 	return &n
+}
+
+// parseDetailTags fills d.Tags with canonical tag names grouped by namespace,
+// d.TagDisplay with link texts that differ from the name, and d.TagPaths.
+//
+// The canonical name comes from, in order: the toggle_tagmenu argument, the
+// "td_<ns>:<tag>" div id (underscores for spaces), or the link text before
+// " | ". A tag none of them resolves is counted as unresolved and skipped.
+func parseDetailTags(taglist *goquery.Selection, d *GalleryDetail) {
+	d.Tags = make(map[string][]string)
+	d.TagDisplay = make(map[string]string)
+	seen := make(map[string]bool)
+	taglist.Find("tr").Each(func(_ int, tr *goquery.Selection) {
+		tds := tr.Find("td")
+		if tds.Length() < 2 {
+			return
+		}
+		rowNS := strings.TrimRight(strings.TrimSpace(tds.First().Text()), ":")
+		tds.Last().Find("div").Each(func(_ int, div *goquery.Selection) {
+			a := div.Find("a").First()
+			if a.Length() == 0 {
+				return
+			}
+			text := strings.TrimSpace(a.Text())
+			ns, name, ok := canonicalDetailTag(div, a, rowNS, text, &d.TagPaths)
+			if !ok {
+				d.TagPaths.Unresolved++
+				return
+			}
+			key := ns + ":" + name
+			if seen[key] {
+				return
+			}
+			seen[key] = true
+			d.Tags[ns] = append(d.Tags[ns], name)
+			if text != "" && text != name {
+				d.TagDisplay[key] = text
+			}
+		})
+	})
+}
+
+func canonicalDetailTag(div, a *goquery.Selection, rowNS, text string, paths *TagPathCounts) (string, string, bool) {
+	if onclick, ok := a.Attr("onclick"); ok {
+		if m := tagMenuArgRE.FindStringSubmatch(onclick); m != nil {
+			if ns, name, ok := splitCanonical(unescapeJSString(m[1]), rowNS); ok {
+				paths.Onclick++
+				return ns, name, true
+			}
+		}
+	}
+	if id, ok := div.Attr("id"); ok && strings.HasPrefix(id, "td_") {
+		if ns, name, ok := splitCanonical(strings.ReplaceAll(id[3:], "_", " "), rowNS); ok {
+			paths.ID++
+			return ns, name, true
+		}
+	}
+	// Verified rule: the tag name is the link text before " | ". Text with
+	// more than one separator has not been seen and is not guessed at.
+	if rowNS != "" && text != "" && strings.Count(text, " | ") <= 1 {
+		if name := strings.TrimSpace(strings.SplitN(text, " | ", 2)[0]); name != "" {
+			paths.Split++
+			return rowNS, name, true
+		}
+	}
+	return "", "", false
+}
+
+// splitCanonical splits "namespace:tag". A tag without a namespace takes the
+// row's namespace label, or "misc" when the row has none.
+func splitCanonical(canonical, rowNS string) (string, string, bool) {
+	canonical = strings.TrimSpace(canonical)
+	ns, name := "", canonical
+	if i := strings.Index(canonical, ":"); i >= 0 {
+		ns, name = strings.TrimSpace(canonical[:i]), strings.TrimSpace(canonical[i+1:])
+	}
+	if name == "" {
+		return "", "", false
+	}
+	if ns == "" {
+		ns = rowNS
+	}
+	if ns == "" {
+		ns = "misc"
+	}
+	return ns, name, true
+}
+
+// unescapeJSString undoes backslash escapes inside a single-quoted JS string.
+func unescapeJSString(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }

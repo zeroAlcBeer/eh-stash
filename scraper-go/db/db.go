@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,7 +62,14 @@ type GalleryRow struct {
 	CommentCount int
 	Thumb        string
 	Tags         map[string][]string
-	IsActive     bool
+	// TagDisplay maps "namespace:tag" to the detail link text where it
+	// differs from the tag name (migration 019).
+	TagDisplay map[string]string
+	// KeepTags marks a detail whose tags could not all be resolved: an
+	// existing row keeps its stored tags and tag_display, and a new gallery
+	// is not inserted (the next scan finds it again).
+	KeepTags bool
+	IsActive bool
 
 	// Fields captured since 006_detail_extras. All pointer/nullable types
 	// so zero-value GalleryRows (e.g. from list-only scans) leave the DB
@@ -86,65 +95,81 @@ type CommentRow struct {
 	IsUploaderComment bool
 }
 
-func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
+// UpsertResult reports what UpsertGalleriesBulk wrote.
+type UpsertResult struct {
+	Written int
+	// Skipped are new galleries not inserted because their detail tags could
+	// not be resolved (GalleryRow.KeepTags without a stored row).
+	Skipped []int64
+}
+
+// SkippedSet returns Skipped as a set.
+func (r UpsertResult) SkippedSet() map[int64]bool {
+	s := make(map[int64]bool, len(r.Skipped))
+	for _, gid := range r.Skipped {
+		s[gid] = true
 	}
+	return s
+}
+
+// UpsertGalleriesBulk writes detail rows in gid order. In the same
+// transaction it locks the existing rows (the embeddings batch locks in the
+// same order), and clears the embedding and score of every gallery whose
+// canonical tag set changed so the embeddings worker recomputes them.
+func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (UpsertResult, error) {
+	var res UpsertResult
+	if len(rows) == 0 {
+		return res, nil
+	}
+	rows = append([]GalleryRow(nil), rows...)
+	sort.SliceStable(rows, func(i, j int) bool { return rows[i].GID < rows[j].GID })
 
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	// Build bulk values
-	var values []string
-	var args []any
-	idx := 1
-	for _, r := range rows {
-		tagsJSON, _ := json.Marshal(r.Tags)
-		values = append(values, fmt.Sprintf(
-			"($%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d::jsonb,NOW(),$%d,$%d,$%d,$%d,$%d,$%d,$%d,$%d)",
-			idx, idx+1, idx+2, idx+3, idx+4, idx+5, idx+6, idx+7,
-			idx+8, idx+9, idx+10, idx+11, idx+12, idx+13, idx+14,
-			idx+15, idx+16, idx+17, idx+18, idx+19, idx+20, idx+21, idx+22,
-		))
-		args = append(args,
-			r.GID, r.Token, r.Category, r.Title, r.TitleJPN, r.BaseTitle, r.Uploader,
-			r.PostedAt, r.Language, r.Pages, r.Rating, r.FavCount,
-			r.CommentCount, r.Thumb, string(tagsJSON), r.IsActive,
-			r.FileSize, r.FileSizeBytes, r.RatingCount, r.Visible,
-			r.ParentGID, r.TorrentCount, r.IsExpunged,
-		)
-		idx += 23
+	gids := make([]int64, len(rows))
+	for i, r := range rows {
+		gids[i] = r.GID
+	}
+	oldTags, err := lockGalleryTags(ctx, tx, gids)
+	if err != nil {
+		return UpsertResult{}, err
 	}
 
-	sql := `INSERT INTO eh_galleries (
-		gid, token, category, title, title_jpn, base_title, uploader, posted_at, language,
-		pages, rating, fav_count, comment_count, thumb, tags, last_synced_at, is_active,
-		file_size, file_size_bytes, rating_count, visible, parent_gid, torrent_count, is_expunged
-	) VALUES ` + strings.Join(values, ",") + `
-	ON CONFLICT (gid) DO UPDATE SET
-		token = EXCLUDED.token, category = EXCLUDED.category,
-		title = EXCLUDED.title, title_jpn = EXCLUDED.title_jpn,
-		base_title = EXCLUDED.base_title,
-		uploader = EXCLUDED.uploader, posted_at = EXCLUDED.posted_at,
-		language = EXCLUDED.language, pages = EXCLUDED.pages,
-		rating = EXCLUDED.rating, fav_count = EXCLUDED.fav_count,
-		comment_count = EXCLUDED.comment_count, thumb = EXCLUDED.thumb,
-		tags = EXCLUDED.tags, last_synced_at = NOW(),
-		is_active = eh_galleries.is_active AND EXCLUDED.is_active,
-		file_size = EXCLUDED.file_size,
-		file_size_bytes = EXCLUDED.file_size_bytes,
-		rating_count = EXCLUDED.rating_count,
-		visible = EXCLUDED.visible,
-		parent_gid = EXCLUDED.parent_gid,
-		torrent_count = EXCLUDED.torrent_count,
-		is_expunged = EXCLUDED.is_expunged`
+	var full, keep []GalleryRow
+	var changed []int64
+	for _, r := range rows {
+		old, exists := oldTags[r.GID]
+		switch {
+		case r.KeepTags && !exists:
+			slog.Warn("[DB   ] new gallery skipped: detail tags unresolved", "gid", r.GID)
+			res.Skipped = append(res.Skipped, r.GID)
+		case r.KeepTags:
+			keep = append(keep, r)
+		default:
+			full = append(full, r)
+			if exists && !sameTagSet(old, r.Tags) {
+				changed = append(changed, r.GID)
+			}
+		}
+	}
 
-	_, err = tx.Exec(ctx, sql, args...)
-	if err != nil {
-		return 0, fmt.Errorf("upsert galleries: %w", err)
+	if err := upsertGalleries(ctx, tx, full, true); err != nil {
+		return UpsertResult{}, err
+	}
+	if err := upsertGalleries(ctx, tx, keep, false); err != nil {
+		return UpsertResult{}, err
+	}
+
+	if len(changed) > 0 {
+		if _, err := tx.Exec(ctx, `
+			UPDATE recommended_cache SET tag_embedding = NULL, similarity = NULL, updated_at = NOW()
+			WHERE gid = ANY($1)`, changed); err != nil {
+			return UpsertResult{}, fmt.Errorf("invalidate embeddings: %w", err)
+		}
 	}
 
 	// Maintain invariant: every gallery row has a matching recommended_cache row
@@ -153,7 +178,7 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 	var rcValues []string
 	var rcArgs []any
 	rcIdx := 1
-	for _, r := range rows {
+	for _, r := range append(full, keep...) {
 		if !r.IsActive {
 			continue
 		}
@@ -167,14 +192,139 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (int, e
 				` ON CONFLICT (gid) DO NOTHING`,
 			rcArgs...)
 		if err != nil {
-			return 0, fmt.Errorf("upsert recommended_cache: %w", err)
+			return UpsertResult{}, fmt.Errorf("upsert recommended_cache: %w", err)
 		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return 0, err
+		return UpsertResult{}, err
 	}
-	return len(rows), nil
+	res.Written = len(full) + len(keep)
+	return res, nil
+}
+
+// lockGalleryTags row-locks the existing galleries among gids in gid order and
+// returns their stored tags.
+func lockGalleryTags(ctx context.Context, tx pgx.Tx, gids []int64) (map[int64]map[string][]string, error) {
+	rows, err := tx.Query(ctx,
+		`SELECT gid, tags FROM eh_galleries WHERE gid = ANY($1) ORDER BY gid FOR UPDATE`, gids)
+	if err != nil {
+		return nil, fmt.Errorf("lock galleries: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[int64]map[string][]string)
+	for rows.Next() {
+		var gid int64
+		var raw []byte
+		if err := rows.Scan(&gid, &raw); err != nil {
+			return nil, err
+		}
+		var tags map[string][]string
+		_ = json.Unmarshal(raw, &tags)
+		out[gid] = tags
+	}
+	return out, rows.Err()
+}
+
+// sameTagSet compares two tag maps as sets of (namespace, tag), ignoring
+// order and duplicates.
+func sameTagSet(a, b map[string][]string) bool {
+	set := func(m map[string][]string) map[string]bool {
+		s := make(map[string]bool)
+		for ns, vals := range m {
+			for _, v := range vals {
+				s[ns+"\x00"+v] = true
+			}
+		}
+		return s
+	}
+	sa, sb := set(a), set(b)
+	if len(sa) != len(sb) {
+		return false
+	}
+	for k := range sa {
+		if !sb[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// upsertGalleries inserts or updates rows. withTags=false leaves tags and
+// tag_display of existing rows untouched (callers only pass existing rows).
+func upsertGalleries(ctx context.Context, tx pgx.Tx, rows []GalleryRow, withTags bool) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	var values []string
+	var args []any
+	idx := 1
+	for _, r := range rows {
+		tags := r.Tags
+		if tags == nil {
+			// Never store JSON null: tag queries call jsonb_each on it.
+			tags = map[string][]string{}
+		}
+		tagsJSON, _ := json.Marshal(tags)
+		display := r.TagDisplay
+		if display == nil {
+			display = map[string]string{}
+		}
+		displayJSON, _ := json.Marshal(display)
+		ph := make([]string, 0, 25)
+		for i := 0; i < 24; i++ {
+			p := fmt.Sprintf("$%d", idx+i)
+			switch i {
+			case 14, 15:
+				p += "::jsonb"
+			}
+			ph = append(ph, p)
+			if i == 15 {
+				ph = append(ph, "NOW()")
+			}
+		}
+		values = append(values, "("+strings.Join(ph, ",")+")")
+		args = append(args,
+			r.GID, r.Token, r.Category, r.Title, r.TitleJPN, r.BaseTitle, r.Uploader,
+			r.PostedAt, r.Language, r.Pages, r.Rating, r.FavCount,
+			r.CommentCount, r.Thumb, string(tagsJSON), string(displayJSON), r.IsActive,
+			r.FileSize, r.FileSizeBytes, r.RatingCount, r.Visible,
+			r.ParentGID, r.TorrentCount, r.IsExpunged,
+		)
+		idx += 24
+	}
+
+	tagSet := ""
+	if withTags {
+		tagSet = "tags = EXCLUDED.tags, tag_display = EXCLUDED.tag_display,"
+	}
+	sql := `INSERT INTO eh_galleries (
+		gid, token, category, title, title_jpn, base_title, uploader, posted_at, language,
+		pages, rating, fav_count, comment_count, thumb, tags, tag_display, last_synced_at, is_active,
+		file_size, file_size_bytes, rating_count, visible, parent_gid, torrent_count, is_expunged
+	) VALUES ` + strings.Join(values, ",") + `
+	ON CONFLICT (gid) DO UPDATE SET
+		token = EXCLUDED.token, category = EXCLUDED.category,
+		title = EXCLUDED.title, title_jpn = EXCLUDED.title_jpn,
+		base_title = EXCLUDED.base_title,
+		uploader = EXCLUDED.uploader, posted_at = EXCLUDED.posted_at,
+		language = EXCLUDED.language, pages = EXCLUDED.pages,
+		rating = EXCLUDED.rating, fav_count = EXCLUDED.fav_count,
+		comment_count = EXCLUDED.comment_count, thumb = EXCLUDED.thumb,
+		` + tagSet + ` last_synced_at = NOW(),
+		is_active = eh_galleries.is_active AND EXCLUDED.is_active,
+		file_size = EXCLUDED.file_size,
+		file_size_bytes = EXCLUDED.file_size_bytes,
+		rating_count = EXCLUDED.rating_count,
+		visible = EXCLUDED.visible,
+		parent_gid = EXCLUDED.parent_gid,
+		torrent_count = EXCLUDED.torrent_count,
+		is_expunged = EXCLUDED.is_expunged`
+
+	if _, err := tx.Exec(ctx, sql, args...); err != nil {
+		return fmt.Errorf("upsert galleries: %w", err)
+	}
+	return nil
 }
 
 // ReplaceCommentsForGID deletes all existing comments for the given gid and
