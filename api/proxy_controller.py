@@ -4,9 +4,14 @@ Architecture:
   - Scraper writes `proxy.banned` events to sync_task_events on ban detection.
   - This controller polls sync_task_events every few seconds for new ban events.
   - On a new ban event, it scans mihomo candidate nodes (SELECT group),
-    probing each with a cookie-authenticated request to exhentai.
+    starting after the current one. For each node it first resolves the exit
+    IP and skips nodes that exit through the direct (unproxied) IP, then
+    probes exhentai with a cookie-authenticated request.
+  - Every request opens a fresh connection: mihomo applies a SELECT change to
+    new connections only, so a pooled tunnel would keep probing the first node.
   - If a healthy node is found, it switches mihomo's SELECT to that node.
-  - If all nodes are banned, it logs and waits (cooldown to avoid storm).
+  - If none is, it restores the pre-scan selection and waits (cooldown to
+    avoid storm).
   - Scraper's exponential backoff will detect the recovery on its next probe.
 
 The controller is a singleton started once at app startup via start_worker().
@@ -41,6 +46,12 @@ PROBE_TIMEOUT_SEC = 12
 
 # SELECT group name in mihomo (the top-level selector).
 SELECT_GROUP = "SELECT"
+
+# Plain-text IP echo used to find a node's exit IP and the direct IP.
+IP_ECHO_URL = os.getenv("IP_ECHO_URL", "https://api.ipify.org")
+
+# Fresh connection per request; see the module docstring.
+FRESH_CONN = {"Connection": "close"}
 
 
 class ProxyState:
@@ -135,43 +146,76 @@ async def _mihomo_get_current(client: httpx.AsyncClient) -> Optional[str]:
     return resp.json().get("now")
 
 
-async def _probe_node(client: httpx.AsyncClient, node: str, cookies: dict) -> str:
-    """Probe exhentai through a specific mihomo node.
+async def _exit_ip(proxy: Optional[str]) -> Optional[str]:
+    """Return the public IP seen through proxy (None = direct), or None on failure."""
+    try:
+        async with httpx.AsyncClient(proxy=proxy, headers=FRESH_CONN) as client:
+            resp = await client.get(IP_ECHO_URL, timeout=PROBE_TIMEOUT_SEC)
+            resp.raise_for_status()
+            return resp.text.strip() or None
+    except httpx.HTTPError as e:
+        logger.warning(f"exit ip lookup failed (proxy={proxy}): {e}")
+        return None
 
-    Returns:
+
+def _rotate(nodes: list[str], current: Optional[str]) -> list[str]:
+    """Start after the current node and try the current node last."""
+    if current not in nodes:
+        return nodes
+    i = nodes.index(current)
+    return nodes[i + 1:] + nodes[: i + 1]
+
+
+async def _probe_node(
+    mihomo_client: httpx.AsyncClient, node: str, cookies: dict, direct_ip: str
+) -> dict:
+    """Switch SELECT to node and probe exhentai through it.
+
+    Returns {"node", "exit_ip", "status"} where status is:
       "ok"       — site responds normally (200 + content)
       "banned"   — ban page detected
-      "error"    — inconclusive (timeout, connection error, etc.)
+      "direct"   — node exits through the direct IP; not probed
+      "error"    — inconclusive (exit IP unknown, timeout, connection error, etc.)
     """
-    await _mihomo_switch(client, node)
+    await _mihomo_switch(mihomo_client, node)
     await asyncio.sleep(0.5)  # let mihomo pick up the switch
 
+    exit_ip = await _exit_ip(PROXY_URL)
+    result = {"node": node, "exit_ip": exit_ip}
+    if exit_ip is None:
+        logger.warning(f"probe {node}: exit ip unknown, skipped")
+        return {**result, "status": "error"}
+    if exit_ip == direct_ip:
+        logger.warning(f"probe {node}: exits through the direct ip, skipped")
+        return {**result, "status": "direct"}
+
     try:
-        resp = await client.get(
-            EX_BASE_URL,
-            cookies=cookies,
-            timeout=PROBE_TIMEOUT_SEC,
-            follow_redirects=False,
-        )
-    except (httpx.TimeoutException, httpx.ConnectError, httpx.HTTPError) as e:
-        logger.warning(f"probe {node}: error {e}")
-        return "error"
+        async with httpx.AsyncClient(proxy=PROXY_URL, headers=FRESH_CONN) as client:
+            resp = await client.get(
+                EX_BASE_URL,
+                cookies=cookies,
+                timeout=PROBE_TIMEOUT_SEC,
+                follow_redirects=False,
+            )
+    except httpx.HTTPError as e:
+        logger.warning(f"probe {node}: error {type(e).__name__}: {e}")
+        return {**result, "status": "error"}
 
     if resp.status_code != 200:
         logger.warning(f"probe {node}: HTTP {resp.status_code}")
-        return "error"
+        return {**result, "status": "error"}
 
     body = resp.text
     if "temporarily banned" in body or "IP address has been" in body:
-        logger.info(f"probe {node}: banned")
-        return "banned"
+        logger.info(f"probe {node} ({exit_ip}): banned")
+        return {**result, "status": "banned"}
 
     if len(body) > 100 and ("front_page" in body or "itg" in body):
-        logger.info(f"probe {node}: ok")
-        return "ok"
+        logger.info(f"probe {node} ({exit_ip}): ok")
+        return {**result, "status": "ok"}
 
     logger.warning(f"probe {node}: inconclusive (status={resp.status_code} len={len(body)})")
-    return "error"
+    return {**result, "status": "error"}
 
 
 async def scan_and_switch() -> dict:
@@ -193,56 +237,69 @@ async def scan_and_switch() -> dict:
     state.scan_in_progress = True
     start_time = time.time()
 
+    original: Optional[str] = None
+    switched_to: Optional[str] = None
+    mihomo_client = httpx.AsyncClient()
     try:
         cookies = _parse_cookies(EX_COOKIES)
-        async with httpx.AsyncClient(proxy=PROXY_URL) as proxy_client:
-            # Use a separate client for mihomo API (no proxy needed)
-            async with httpx.AsyncClient() as mihomo_client:
-                # Refresh current node
-                state.current_node = await _mihomo_get_current(mihomo_client)
+        original = await _mihomo_get_current(mihomo_client)
+        state.current_node = original
 
-                nodes = await _mihomo_get_urltest_groups(mihomo_client)
-                logger.info(f"scan started: {len(nodes)} URLTest groups, current={state.current_node}")
+        direct_ip = await _exit_ip(None)
+        if direct_ip is None:
+            raise RuntimeError("direct ip unknown; cannot tell proxied nodes from direct ones")
 
-                results = []
-                switched_to = None
+        nodes = _rotate(await _mihomo_get_urltest_groups(mihomo_client), original)
+        logger.info(f"scan started: {len(nodes)} URLTest groups, current={original}")
 
-                for node in nodes:
-                    status = await _probe_node(proxy_client, node, cookies)
-                    results.append({"node": node, "status": status})
-                    if status == "ok":
-                        switched_to = node
-                        break
+        results = []
+        for node in nodes:
+            r = await _probe_node(mihomo_client, node, cookies, direct_ip)
+            results.append(r)
+            if r["status"] == "ok":
+                switched_to = node
+                break
 
-                elapsed = time.time() - start_time
-                result = {
-                    "scanned": len(results),
-                    "results": results,
-                    "switched_to": switched_to,
-                    "elapsed_sec": round(elapsed, 1),
-                    "timestamp": time.time(),
-                }
+        elapsed = time.time() - start_time
+        result = {
+            "scanned": len(results),
+            "results": results,
+            "switched_to": switched_to,
+            "restored_to": None if switched_to else original,
+            "elapsed_sec": round(elapsed, 1),
+            "timestamp": time.time(),
+        }
 
-                if switched_to:
-                    state.last_scan_result = "switched"
-                    state.last_switched_to = switched_to
-                    state.current_node = switched_to
-                    logger.info(f"scan complete: switched to {switched_to} in {elapsed:.1f}s")
-                else:
-                    state.last_scan_result = "all_banned"
-                    logger.warning(f"scan complete: all nodes banned/unreachable in {elapsed:.1f}s")
+        if switched_to:
+            state.last_scan_result = "switched"
+            state.last_switched_to = switched_to
+            state.current_node = switched_to
+            logger.info(f"scan complete: switched to {switched_to} in {elapsed:.1f}s")
+        else:
+            state.last_scan_result = "all_banned"
+            logger.warning(
+                f"scan complete: no usable node in {elapsed:.1f}s, restoring {original}"
+            )
 
-                state.scan_history.insert(0, result)
-                state.last_scan_at = time.time()
-                return result
+        state.scan_history.insert(0, result)
+        state.last_scan_at = time.time()
+        return result
 
     except Exception as e:
-        result = {"error": str(e), "timestamp": time.time()}
+        result = {"error": str(e), "restored_to": original, "timestamp": time.time()}
         state.last_scan_result = "error"
         state.scan_history.insert(0, result)
         logger.error(f"scan failed: {e}")
         return result
     finally:
+        # Never leave SELECT on whatever node was probed last.
+        if switched_to is None and original:
+            try:
+                await _mihomo_switch(mihomo_client, original)
+                state.current_node = original
+            except Exception as e:
+                logger.error(f"failed to restore {original}: {e}")
+        await mihomo_client.aclose()
         state.scan_in_progress = False
 
 
