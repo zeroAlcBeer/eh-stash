@@ -278,13 +278,14 @@ func RunIncrementalSlice(
 				"latency", detailLatency,
 			)
 		} else {
-			shouldRefresh := shouldRefreshFromList(existing, &item, ratingThreshold)
-			if shouldRefresh {
+			reason := refreshReason(existing, &item, ratingThreshold)
+			if reason != "" {
 				slog.Info("[INCR ] item refresh, fetching detail",
 					"name", name,
 					"i", i+1,
 					"total", total,
 					"gid", item.GID,
+					"reason", reason,
 				)
 				detailURL := BuildDetailURL(httpClient.BaseURL(), item.GID, item.Token)
 				detailStart := time.Now()
@@ -423,43 +424,63 @@ func parseCategories(cfg map[string]any) []string {
 	return result
 }
 
-func shouldRefreshFromList(existing map[string]any, item *parser.GalleryListItem, threshold float64) bool {
+// refreshReason reports why a listed gallery's detail page should be fetched
+// again: "tag_missing" when a visible list tag is absent from the stored tags,
+// "rating" when the rating moved a bucket, both joined by "+", or "" for none.
+//
+// Tags compare as canonical "namespace:tag" keys. A list key without a
+// namespace matches the tag name in any namespace.
+func refreshReason(existing map[string]any, item *parser.GalleryListItem, threshold float64) string {
 	// file_size IS NULL backfill is handled by the refresh_detail task;
 	// incremental only checks for tag/rating drift on already-complete rows.
+	var reasons []string
 
 	existingTags, _ := existing["tags"].(map[string][]string)
-	detailTags := flattenTags(existingTags)
+	keys, names := canonicalTagSets(existingTags)
 	for _, tag := range item.VisibleTags {
 		tag = strings.ToLower(strings.TrimSpace(tag))
-		if tag != "" && !detailTags[tag] {
-			return true
+		ns, name, ok := strings.Cut(tag, ":")
+		if !ok {
+			ns, name = "", tag
+		}
+		if name == "" {
+			continue
+		}
+		if ns == "" && !names[name] || ns != "" && !keys[ns+":"+name] {
+			reasons = append(reasons, "tag_missing")
+			break
 		}
 	}
 
 	existingRating, _ := existing["rating"].(*float64)
-	if existingRating == nil && item.RatingEst != nil {
-		return true
-	}
-	if existingRating != nil && item.RatingEst != nil {
+	switch {
+	case existingRating == nil && item.RatingEst != nil:
+		reasons = append(reasons, "rating")
+	case existingRating != nil && item.RatingEst != nil:
 		eBucket := math.Round(*existingRating*2) / 2
 		lBucket := math.Round(*item.RatingEst*2) / 2
 		if math.Abs(eBucket-lBucket) >= threshold {
-			return true
+			reasons = append(reasons, "rating")
 		}
 	}
 
-	return false
+	return strings.Join(reasons, "+")
 }
 
-func flattenTags(tags map[string][]string) map[string]bool {
-	result := make(map[string]bool)
-	for _, values := range tags {
+// canonicalTagSets returns stored tags as lower-cased "namespace:tag" keys and
+// as bare tag names.
+func canonicalTagSets(tags map[string][]string) (map[string]bool, map[string]bool) {
+	keys := make(map[string]bool)
+	names := make(map[string]bool)
+	for ns, values := range tags {
+		ns = strings.ToLower(strings.TrimSpace(ns))
 		for _, v := range values {
 			v = strings.ToLower(strings.TrimSpace(v))
 			if v != "" {
-				result[v] = true
+				keys[ns+":"+v] = true
+				names[v] = true
 			}
 		}
 	}
-	return result
+	return keys, names
 }

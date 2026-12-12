@@ -18,8 +18,8 @@ const (
 // RunEmbeddings is the continuous embeddings worker.
 //
 // Responsibilities:
-//   - Bootstrap: if tag_vocabulary is empty, build it from current eh_galleries
-//     and embed every active gallery.
+//   - Rebuild: when tag_vocabulary is empty or tag_vocabulary_meta.rebuild_pending
+//     is set, rebuild the vocabulary, user profile and all scores (ensureRebuilt).
 //   - Incremental: poll for active galleries with NULL tag_embedding and embed
 //     them in batches.
 //   - On profileCh signal: recompute the user_profile vector (called after
@@ -33,14 +33,14 @@ func RunEmbeddings(
 ) {
 	slog.Info("[EMBED] embeddings worker started")
 
-	// Bootstrap: if vocabulary is empty, build it.
-	if err := bootstrapIfNeeded(ctx, database); err != nil {
-		slog.Error("[EMBED] bootstrap failed", "error", err)
-		// Continue anyway — vocab build may succeed later.
-	}
-
 	idle := 0
 	for {
+		// Retried every pass until it completes; the batch loop keeps running
+		// meanwhile (it does nothing while the vocabulary is empty).
+		if err := ensureRebuilt(ctx, database); err != nil {
+			slog.Error("[EMBED] rebuild incomplete, will retry", "error", err)
+		}
+
 		select {
 		case <-ctx.Done():
 			slog.Info("[EMBED] embeddings worker stopped")
@@ -60,9 +60,7 @@ func RunEmbeddings(
 
 		if len(gids) > 0 {
 			idle = 0
-			if err := database.RecomputeScoresForGIDs(ctx, gids); err != nil {
-				slog.Error("[EMBED] recompute scores failed", "error", err, "batch", len(gids))
-			}
+			// Scores were written in the same transaction as the vectors.
 			slog.Info("[EMBED] batch processed", "count", len(gids))
 			sleep(ctx, embeddingBatchInterval)
 			continue
@@ -103,31 +101,57 @@ func handleProfileUpdate(ctx context.Context, database *db.DB) {
 	slog.Info("[EMBED] all scores recomputed")
 }
 
-func bootstrapIfNeeded(ctx context.Context, database *db.DB) error {
+// ensureRebuilt completes a requested rebuild. It runs when the vocabulary is
+// empty or tag_vocabulary_meta.rebuild_pending is set, and clears the flag
+// only after the vocabulary, the user profile and every score are rebuilt.
+// Each step is safe to repeat, so a crash or error anywhere is retried on the
+// next call:
+//
+//  1. set rebuild_pending (so a crash after step 3 is not mistaken for done);
+//  2. with an empty vocabulary, clear all vectors and scores: they index dims
+//     of a vocabulary that no longer exists;
+//  3. rebuild the vocabulary if empty;
+//  4. rebuild the user profile (an empty profile is a valid result);
+//  5. recompute scores of every gallery that already has a vector.
+func ensureRebuilt(ctx context.Context, database *db.DB) error {
+	pending, err := database.RebuildPending(ctx)
+	if err != nil {
+		return err
+	}
 	empty, err := database.VocabularyIsEmpty(ctx)
 	if err != nil {
 		return err
 	}
-	if !empty {
+	if !pending && !empty {
 		return nil
 	}
 
-	slog.Info("[EMBED] vocabulary empty, bootstrapping")
-	added, deactivated, err := database.RebuildVocabulary(ctx)
-	if err != nil {
-		return err
+	slog.Info("[EMBED] rebuild started", "pending", pending, "vocabulary_empty", empty)
+	if !pending {
+		if err := database.SetRebuildPending(ctx, true); err != nil {
+			return err
+		}
 	}
-	slog.Info("[EMBED] vocabulary built", "added", added, "deactivated", deactivated)
-
-	// Force re-embed all galleries by clearing tag_embedding.
-	if err := database.ClearAllEmbeddings(ctx); err != nil {
-		return err
+	if empty {
+		if err := database.ClearAllEmbeddings(ctx); err != nil {
+			return err
+		}
+		added, deactivated, err := database.RebuildVocabulary(ctx)
+		if err != nil {
+			return err
+		}
+		slog.Info("[EMBED] vocabulary built", "added", added, "deactivated", deactivated)
 	}
-
-	// Embed will happen via the normal batch loop.
 	if err := database.RebuildUserProfile(ctx); err != nil {
-		slog.Warn("[EMBED] initial user_profile build failed (may have no favorites yet)", "error", err)
+		return err
 	}
+	if err := database.RecomputeAllScores(ctx); err != nil {
+		return err
+	}
+	if err := database.SetRebuildPending(ctx, false); err != nil {
+		return err
+	}
+	slog.Info("[EMBED] rebuild complete")
 	return nil
 }
 

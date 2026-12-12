@@ -158,6 +158,8 @@ func BuildUpsertRow(gid int64, token string, detail *parser.GalleryDetail, isAct
 		}
 	}
 
+	logTagPaths(gid, detail.TagPaths)
+
 	return db.GalleryRow{
 		GID:          gid,
 		Token:        token,
@@ -174,6 +176,8 @@ func BuildUpsertRow(gid int64, token string, detail *parser.GalleryDetail, isAct
 		CommentCount: detail.CommentCount,
 		Thumb:        detail.Thumb,
 		Tags:         detail.Tags,
+		TagDisplay:   detail.TagDisplay,
+		KeepTags:     detail.TagPaths.Unresolved > 0,
 		IsActive:     isActive,
 
 		FileSize:      detail.FileSize,
@@ -297,4 +301,17 @@ func getStateInt(state map[string]any, key string) int {
 func logTaskEvent(taskType, name, msg string, args ...any) {
 	prefix := fmt.Sprintf("[%-5s] [%s] %s", taskType, name, msg)
 	slog.Info(prefix, args...)
+}
+
+// logTagPaths reports detail tags whose canonical name did not come from the
+// toggle_tagmenu argument, so a change in EH's markup shows up in the logs.
+func logTagPaths(gid int64, p parser.TagPathCounts) {
+	switch {
+	case p.Unresolved > 0:
+		slog.Warn("[TAGS ] detail tags unresolved; stored tags kept",
+			"gid", gid, "onclick", p.Onclick, "id", p.ID, "split", p.Split, "unresolved", p.Unresolved)
+	case p.ID > 0 || p.Split > 0:
+		slog.Info("[TAGS ] detail tags resolved by fallback",
+			"gid", gid, "onclick", p.Onclick, "id", p.ID, "split", p.Split)
+	}
 }

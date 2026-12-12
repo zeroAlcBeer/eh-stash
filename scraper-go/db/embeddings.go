@@ -362,6 +362,7 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 
 	type galleryTags struct {
 		GID  int64
+		Raw  string // tags as read, compared again at write-back
 		Tags map[string][]string
 	}
 	var pending []galleryTags
@@ -372,7 +373,7 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 			rows.Close()
 			return nil, err
 		}
-		gt := galleryTags{GID: gid}
+		gt := galleryTags{GID: gid, Raw: string(tagsJSON)}
 		_ = json.Unmarshal(tagsJSON, &gt.Tags)
 		pending = append(pending, gt)
 	}
@@ -386,7 +387,9 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 
 	gids := make([]int64, len(pending))
 	vecs := make([]string, len(pending))
+	snaps := make([]string, len(pending))
 	for i, gt := range pending {
+		snaps[i] = gt.Raw
 		entries := make([]sparseEntry, 0, 16)
 		for ns, vals := range gt.Tags {
 			for _, tag := range vals {
@@ -405,16 +408,61 @@ func (d *DB) EmbedGalleriesBatch(ctx context.Context, limit int) ([]int64, error
 		vecs[i] = formatSparseVec(entries, EmbeddingDim)
 	}
 
-	_, err = d.pool.Exec(ctx, `
-		UPDATE recommended_cache rc
-		SET tag_embedding = v.vec::sparsevec, updated_at = NOW()
-		FROM (SELECT * FROM unnest($1::bigint[], $2::text[]) AS x(gid, vec)) AS v
-		WHERE rc.gid = v.gid
-	`, gids, vecs)
+	return d.writeEmbeddings(ctx, gids, vecs, snaps)
+}
+
+// writeEmbeddings stores computed vectors and their scores in one short
+// transaction. It locks the galleries in gid order (as UpsertGalleriesBulk
+// does) and writes only rows whose tags still equal the snapshot the vectors
+// were computed from and whose embedding is still pending; the rest are left
+// for a later batch. Vectors and scores commit or roll back together.
+func (d *DB) writeEmbeddings(ctx context.Context, gids []int64, vecs, snaps []string) ([]int64, error) {
+	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return gids, nil
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx,
+		`SELECT gid FROM eh_galleries WHERE gid = ANY($1) ORDER BY gid FOR UPDATE`, gids); err != nil {
+		return nil, fmt.Errorf("lock galleries: %w", err)
+	}
+	rows, err := tx.Query(ctx, `
+		UPDATE recommended_cache rc
+		SET tag_embedding = v.vec::sparsevec, updated_at = NOW()
+		FROM unnest($1::bigint[], $2::text[], $3::text[]) AS v(gid, vec, tags)
+		JOIN eh_galleries g ON g.gid = v.gid
+		WHERE rc.gid = v.gid
+		  AND rc.tag_embedding IS NULL
+		  AND g.tags IS NOT DISTINCT FROM v.tags::jsonb
+		RETURNING rc.gid
+	`, gids, vecs, snaps)
+	if err != nil {
+		return nil, err
+	}
+	var written []int64
+	for rows.Next() {
+		var gid int64
+		if err := rows.Scan(&gid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		written = append(written, gid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(written) > 0 {
+		if _, err := tx.Exec(ctx, recomputeScoresSQL, written); err != nil {
+			return nil, fmt.Errorf("recompute scores: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return written, nil
 }
 
 // RecomputeAllScores updates recommended_cache.similarity for every row,
@@ -460,16 +508,37 @@ func (d *DB) RecomputeScoresForGIDs(ctx context.Context, gids []int64) error {
 	if len(gids) == 0 {
 		return nil
 	}
-	_, err := d.pool.Exec(ctx, `
-		UPDATE recommended_cache rc
-		SET similarity = NULLIF(1 - (rc.tag_embedding <=> up.embedding), 'NaN'::float8),
-		    updated_at = NOW()
-		FROM user_profile up
-		WHERE up.id = 1
-		  AND up.embedding IS NOT NULL
-		  AND rc.gid = ANY($1)
-		  AND rc.tag_embedding IS NOT NULL
-	`, gids)
+	_, err := d.pool.Exec(ctx, recomputeScoresSQL, gids)
+	return err
+}
+
+const recomputeScoresSQL = `
+	UPDATE recommended_cache rc
+	SET similarity = NULLIF(1 - (rc.tag_embedding <=> up.embedding), 'NaN'::float8),
+	    updated_at = NOW()
+	FROM user_profile up
+	WHERE up.id = 1
+	  AND up.embedding IS NOT NULL
+	  AND rc.gid = ANY($1)
+	  AND rc.tag_embedding IS NOT NULL`
+
+// RebuildPending reports tag_vocabulary_meta.rebuild_pending: a vocabulary,
+// profile and score rebuild was requested (migration 019, rollback scripts)
+// and has not completed.
+func (d *DB) RebuildPending(ctx context.Context) (bool, error) {
+	var pending bool
+	err := d.pool.QueryRow(ctx,
+		`SELECT rebuild_pending FROM tag_vocabulary_meta WHERE id = 1`).Scan(&pending)
+	if err == pgx.ErrNoRows {
+		return false, nil
+	}
+	return pending, err
+}
+
+// SetRebuildPending sets or clears tag_vocabulary_meta.rebuild_pending.
+func (d *DB) SetRebuildPending(ctx context.Context, pending bool) error {
+	_, err := d.pool.Exec(ctx,
+		`UPDATE tag_vocabulary_meta SET rebuild_pending = $1, updated_at = NOW() WHERE id = 1`, pending)
 	return err
 }
 
