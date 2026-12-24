@@ -149,7 +149,7 @@ func TestTagCanonicalMigration019(t *testing.T) {
 	seedGallery(t, d, 3, `{"artist":["k | a1","k | a2"]}`)
 	seedGallery(t, d, 4, `{"female":["big breasts"]}`)
 	seedOldRecommendations(t, d, 1, 2, 3, 4)
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 
 	tags, disp := galleryTags(t, d, 1)
 	if !reflect.DeepEqual(tags, map[string][]string{"artist": {"2t"}, "female": {"big breasts"}}) ||
@@ -235,7 +235,7 @@ func TestTagCanonicalRollbackAndForward(t *testing.T) {
 	migrate(t, d, "018_drop_thumb_queue.sql")
 	seedGallery(t, d, 1, `{"artist":["2t | navier haruka 2t"]}`)
 	seedGallery(t, d, 2, `{"artist":["abc | alias"]}`)
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 
 	// After going live, gid 2 is re-fetched and gets a new tag.
 	if _, err := d.UpsertGalleriesBulk(ctx, []GalleryRow{{
@@ -283,7 +283,7 @@ func TestTagCanonicalRollbackAndForward(t *testing.T) {
 func TestTagCanonicalUpsert(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	seedGallery(t, d, 10, `{"artist":["2t"],"female":["a","b"]}`)
 	exec(t, d, `UPDATE recommended_cache SET tag_embedding = '{1:1}/65536'::sparsevec, similarity = 0.5 WHERE gid = 10`)
 	exec(t, d, `UPDATE eh_galleries SET tag_display = '{"artist:2t":"2t | x"}' WHERE gid = 10`)
@@ -341,7 +341,7 @@ func TestTagCanonicalUpsert(t *testing.T) {
 func TestTagCanonicalWriteEmbeddingsSkipsChangedTags(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	seedGallery(t, d, 20, `{"artist":["a"]}`)
 	seedGallery(t, d, 21, `{"artist":["b"]}`)
 	snap := func(gid int64) string {
@@ -370,7 +370,7 @@ func TestTagCanonicalWriteEmbeddingsSkipsChangedTags(t *testing.T) {
 func TestTagCanonicalWriteEmbeddingsAtomicWithScores(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	seedGallery(t, d, 30, `{"artist":["a"]}`)
 	exec(t, d, `UPDATE user_profile SET embedding = '{1:1}/65536'::sparsevec WHERE id = 1`)
 	s30 := scalar[string](t, d, `SELECT tags::text FROM eh_galleries WHERE gid = 30`)
@@ -415,7 +415,7 @@ func TestTagCanonicalMigrationConflictGalleryAndNullTags(t *testing.T) {
 	seedGallery(t, d, 2, `{"artist":["2t | navier haruka 2t"]}`)
 	seedGallery(t, d, 3, `null`)
 	exec(t, d, `INSERT INTO eh_galleries (gid, token, title, tags, is_active) VALUES (4, 'tok', 't', NULL, TRUE)`)
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 
 	if tags, _ := galleryTags(t, d, 1); !reflect.DeepEqual(tags, map[string][]string{"artist": {"abc | alias1", "abc | alias2", "xyz | alias3"}}) {
 		t.Errorf("conflict gallery rewritten: %v", tags)
@@ -465,7 +465,7 @@ func TestTagCanonicalForwardRebuildsDisplayOfRefetchedRows(t *testing.T) {
 	seedGallery(t, d, 1, `{"a":["x | X"]}`) // alias disappears while rolled back
 	seedGallery(t, d, 2, `{"a":["y | Y"]}`) // alias changes while rolled back
 	seedGallery(t, d, 3, `{"a":["z | Z"]}`) // not re-fetched
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	runScript(t, d, "rollback.sql")
 
 	// The previous version re-fetches gids 1 and 2; it writes link texts and
@@ -497,7 +497,7 @@ func TestTagCanonicalForwardRebuildsDisplayOfRefetchedRows(t *testing.T) {
 
 func TestTagCanonicalUpsertNeverWritesJSONNull(t *testing.T) {
 	d := testDB(t)
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	if _, err := d.UpsertGalleriesBulk(context.Background(), []GalleryRow{{GID: 40, Token: "tok", IsActive: true}}); err != nil {
 		t.Fatal(err)
 	}
@@ -509,7 +509,7 @@ func TestTagCanonicalUpsertNeverWritesJSONNull(t *testing.T) {
 func TestTagCanonicalEmbedBatchWithSQLNullTags(t *testing.T) {
 	d := testDB(t)
 	ctx := context.Background()
-	migrate(t, d, "019_tag_canonical_names.sql")
+	migrate(t, d, "999")
 	seedGallery(t, d, 50, `{"artist":["a"]}`)
 	exec(t, d, `INSERT INTO eh_galleries (gid, token, title, tags, is_active) VALUES (51, 'tok', 't', NULL, TRUE)`)
 	exec(t, d, `INSERT INTO recommended_cache (gid) VALUES (51)`)

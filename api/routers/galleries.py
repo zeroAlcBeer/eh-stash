@@ -87,12 +87,9 @@ def _get_recommended(*, db, category, language, min_rating, min_fav, tag, is_fav
     threshold = get_similarity_threshold(db)
     where_parts.append("rc.similarity >= %s")
     params.append(threshold)
+    # Old versions are not stored: the scraper's version resolver deletes
+    # them once their latest version is stored (migration 020).
     where_parts.append("g.is_active = TRUE")
-    # Hide galleries that have a newer version (parent_gid is set on the
-    # older, replaced version). parent_gid is only populated after a detail
-    # fetch, so galleries whose detail hasn't been scraped yet (NULL) remain
-    # visible — only confirmed old versions are filtered out.
-    where_parts.append("g.parent_gid IS NULL")
 
     if is_favorited is True:
         where_parts.append("(f.gid IS NOT NULL OR gf.group_id IS NOT NULL)")
@@ -169,8 +166,6 @@ def get_galleries(
     # Standard query with LEFT JOIN for favorites info
     where_parts, params = _build_where(category, language, min_rating, min_fav, tag)
     where_parts.append("g.is_active = TRUE")
-    # See _get_recommended for the parent_gid filter rationale.
-    where_parts.append("g.parent_gid IS NULL")
 
     if is_favorited is True:
         where_parts.append("f.gid IS NOT NULL")
@@ -240,7 +235,7 @@ def get_gallery_group(group_id: int, db = Depends(get_db)):
         FROM gallery_group_members ggm
         JOIN eh_galleries g ON g.gid = ggm.gid
         LEFT JOIN user_favorites f ON g.gid = f.gid
-        WHERE ggm.group_id = %s AND g.is_active = TRUE AND g.parent_gid IS NULL
+        WHERE ggm.group_id = %s AND g.is_active = TRUE
         ORDER BY g.posted_at ASC
         """,
         (group_id,),
@@ -251,8 +246,17 @@ def get_gallery_group(group_id: int, db = Depends(get_db)):
     return _rows_to_galleries(db, rows)
 
 
+def _resolve_gid(db, gid: int) -> int:
+    """Map an old version's gid to its latest version (gallery_version_map)."""
+    db.execute("SELECT latest_gid FROM gallery_version_map WHERE old_gid = %s", (gid,))
+    row = db.fetchone()
+    return row[0] if row else gid
+
+
 @router.get("/{gid}", response_model=Gallery)
 def get_gallery(gid: int, db = Depends(get_db)):
+    """Return a gallery; an old version's gid returns its latest version."""
+    gid = _resolve_gid(db, gid)
     db.execute(
         """
         SELECT g.*, rc.similarity,
@@ -289,6 +293,7 @@ def get_gallery_comments(
     limit: int = Query(200, ge=1, le=500),
     db = Depends(get_db),
 ):
+    gid = _resolve_gid(db, gid)
     db.execute(
         """
         SELECT id, gid, comment_index, author, author_url, posted_at,

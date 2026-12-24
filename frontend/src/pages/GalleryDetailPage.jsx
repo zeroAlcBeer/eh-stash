@@ -106,6 +106,11 @@ export default function GalleryDetailPage() {
     ? gallery.title
     : null;
 
+  // An old version's gid resolves to its latest version: show that URL.
+  useEffect(() => {
+    if (gallery && gallery.gid !== gid) navigate(`/gallery/${gallery.gid}`, { replace: true });
+  }, [gallery, gid, navigate]);
+
   useEffect(() => {
     if (!gallery) return undefined;
     const previous = document.title;

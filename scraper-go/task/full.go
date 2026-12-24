@@ -150,6 +150,8 @@ func RunFullSlice(
 	var commentBatches []CommentBatch
 	nDeleted := 0
 
+	mapped := oldVersionGIDs(ctx, database, listResult.Items)
+
 	for _, item := range listResult.Items {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -157,6 +159,10 @@ func RunFullSlice(
 
 		if item.IsDeleted {
 			nDeleted++
+		}
+		if _, ok := mapped[item.GID]; ok {
+			// An old version already replaced by a stored latest one.
+			continue
 		}
 
 		detailURL := BuildDetailURL(httpClient.BaseURL(), item.GID, item.Token)
