@@ -239,8 +239,10 @@ func (c *Client) fetchWithMode(ctx context.Context, method, pageURL string, payl
 	// case, e-hentai serves a soft-404 for removed or version-reverted galleries:
 	// HTTP 200 with a short plain-text "Gallery not found" body and no gallery
 	// markup. Without this, such rows fail to parse and are retried every pass.
+	// Only detail pages get the soft-404 check: an api.php (gdata) response
+	// carries "Gallery not found" as one gallery's error inside a valid batch.
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone ||
-		(resp.StatusCode == 200 && strings.Contains(body, "Gallery not found")) {
+		(method == http.MethodGet && resp.StatusCode == 200 && strings.Contains(body, "Gallery not found")) {
 		if report {
 			c.reportSuccess(mode)
 		}

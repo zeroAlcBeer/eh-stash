@@ -41,3 +41,27 @@ func TestFetchPageClassifiesMissingGallery(t *testing.T) {
 		})
 	}
 }
+
+// A gdata batch reports a missing gallery as that item's error; the response
+// as a whole is fine. Detail pages keep the soft-404 check.
+func TestPostAPIKeepsBatchWithMissingGallery(t *testing.T) {
+	const batch = `{"gmetadata":[{"gid":1,"token":"a"},{"gid":2,"error":"Gallery not found. It might also have been reverted to its previous version."}]}`
+	c := &Client{
+		http: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			text := batch
+			if req.Method == http.MethodGet {
+				text = "Gallery not found. If you just added this gallery, you may have to wait a short while before it becomes available. It might also have been reverted to its previous version."
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(text)), Header: make(http.Header)}, nil
+		})},
+		cfg:     &config.Config{ExBaseURL: "https://example.test"},
+		limiter: ratelimit.New(0, 0),
+	}
+	body, result, err := c.PostAPI(context.Background(), []byte(`{"method":"gdata"}`))
+	if err != nil || result != ResultOK || body != batch {
+		t.Fatalf("PostAPI = %q, %q, %v; want the batch with %q", body, result, err, ResultOK)
+	}
+	if _, result, _ := c.FetchPage(context.Background(), "https://example.test/g/2/a/"); result != ResultNotFound {
+		t.Fatalf("FetchPage soft 404 = %q, want %q", result, ResultNotFound)
+	}
+}
