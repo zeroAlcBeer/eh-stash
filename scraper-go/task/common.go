@@ -270,6 +270,23 @@ func CalcFullProgress(dbCount int, totalCount *int, done bool) float64 {
 	return ClampProgress(float64(dbCount) / float64(*totalCount) * 100)
 }
 
+// oldVersionGIDs returns the listed gids that gallery_version_map knows as
+// old versions (old gid -> latest gid). Scans skip them instead of storing
+// the old version again. On a lookup error nothing is skipped: a re-stored
+// old version's detail page says Replaced, which queues it to be merged again.
+func oldVersionGIDs(ctx context.Context, database *db.DB, items []parser.GalleryListItem) map[int64]int64 {
+	gids := make([]int64, len(items))
+	for i, item := range items {
+		gids[i] = item.GID
+	}
+	mapped, err := database.MappedGIDs(ctx, gids)
+	if err != nil {
+		slog.Warn("[VERS ] old version lookup failed", "error", err)
+		return nil
+	}
+	return mapped
+}
+
 // notify sends a non-blocking signal to a channel.
 func notify(ch chan struct{}) {
 	select {

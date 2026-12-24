@@ -190,6 +190,8 @@ func RunIncrementalSlice(
 	banned := false
 	total := len(listResult.Items)
 
+	mapped := oldVersionGIDs(ctx, database, listResult.Items)
+
 	for i, item := range listResult.Items {
 		if err := ctx.Err(); err != nil {
 			slog.Warn("[INCR ] item loop cancelled",
@@ -202,6 +204,13 @@ func RunIncrementalSlice(
 				"ctx_err", err,
 			)
 			return result, err
+		}
+		if latest, ok := mapped[item.GID]; ok {
+			// An old version already replaced by a stored latest one.
+			nSkip++
+			slog.Info("[INCR ] item is an old version, skipped",
+				"name", name, "gid", item.GID, "latest_gid", latest)
+			continue
 		}
 		existing, err := database.GetGalleryByGID(ctx, item.GID)
 		if err != nil {

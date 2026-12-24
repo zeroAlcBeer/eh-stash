@@ -164,6 +164,18 @@ func (d *DB) UpsertGalleriesBulk(ctx context.Context, rows []GalleryRow) (Upsert
 		return UpsertResult{}, err
 	}
 
+	// Queue version checks (migration 020) for newer versions whose chain is
+	// not known yet and for versions EH marks as replaced.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO gallery_version_checks (gid, token, reason)
+		SELECT gid, token, CASE WHEN parent_gid IS NOT NULL THEN 'parent' ELSE 'replaced' END
+		FROM eh_galleries
+		WHERE gid = ANY($1)
+		  AND ((parent_gid IS NOT NULL AND first_gid IS NULL) OR visible LIKE 'No (Replaced)%')
+		ON CONFLICT (gid) DO NOTHING`, gids); err != nil {
+		return UpsertResult{}, fmt.Errorf("queue version checks: %w", err)
+	}
+
 	if len(changed) > 0 {
 		if _, err := tx.Exec(ctx, `
 			UPDATE recommended_cache SET tag_embedding = NULL, similarity = NULL, updated_at = NOW()
@@ -385,41 +397,16 @@ func (d *DB) CountGalleriesByCategory(ctx context.Context, category string) (int
 	return count, err
 }
 
-// UpsertFavorites inserts favorites, only for gids that exist in eh_galleries.
-func (d *DB) UpsertFavorites(ctx context.Context, favorites []FavoriteRow) (int, error) {
-	if len(favorites) == 0 {
-		return 0, nil
-	}
-
-	gids := make([]int64, len(favorites))
-	tsArr := make([]*string, len(favorites))
-	for i, f := range favorites {
-		gids[i] = f.GID
-		tsArr[i] = f.FavoritedAt
-	}
-
-	tag, err := d.pool.Exec(ctx, `
-		INSERT INTO user_favorites (gid, favorited_at)
-		SELECT v.gid, COALESCE((ts.val)::timestamptz, NOW())
-		FROM unnest($1::bigint[]) AS v(gid)
-		JOIN eh_galleries g ON g.gid = v.gid
-		LEFT JOIN (
-			SELECT * FROM unnest($1::bigint[], $2::text[]) AS t(gid, val)
-		) ts ON ts.gid = v.gid
-		ON CONFLICT (gid) DO UPDATE SET favorited_at = EXCLUDED.favorited_at
-	`, gids, tsArr)
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
-}
-
 type FavoriteRow struct {
 	GID         int64
 	FavoritedAt *string
 }
 
-// UpsertFavoritesCountNew inserts favorites and returns the count of genuinely new rows.
+// UpsertFavoritesCountNew inserts favorites and returns the count of genuinely
+// new rows. An old version's gid is resolved to its latest version through
+// gallery_version_map (EH moves favorites to the new version itself, but the
+// favorites page may still list the old gid until then); several gids of one
+// chain become one favorite with the earliest time.
 func (d *DB) UpsertFavoritesCountNew(ctx context.Context, favorites []FavoriteRow) (int, error) {
 	if len(favorites) == 0 {
 		return 0, nil
@@ -432,35 +419,25 @@ func (d *DB) UpsertFavoritesCountNew(ctx context.Context, favorites []FavoriteRo
 		tsArr[i] = f.FavoritedAt
 	}
 
-	// Count existing favorites before upsert
-	var existingCount int
-	err := d.pool.QueryRow(ctx,
-		"SELECT COUNT(*) FROM user_favorites WHERE gid = ANY($1)", gids,
-	).Scan(&existingCount)
+	var newCount int
+	err := d.pool.QueryRow(ctx, `
+		WITH listed AS (
+			SELECT COALESCE(m.latest_gid, t.gid) AS gid,
+			       COALESCE((t.val)::timestamptz, NOW()) AS ts
+			FROM unnest($1::bigint[], $2::text[]) AS t(gid, val)
+			LEFT JOIN gallery_version_map m ON m.old_gid = t.gid
+		), upserted AS (
+			INSERT INTO user_favorites (gid, favorited_at)
+			SELECT l.gid, MIN(l.ts)
+			FROM listed l JOIN eh_galleries g ON g.gid = l.gid
+			GROUP BY l.gid
+			ON CONFLICT (gid) DO UPDATE SET favorited_at = EXCLUDED.favorited_at
+			RETURNING (xmax = 0) AS inserted
+		)
+		SELECT COUNT(*) FILTER (WHERE inserted) FROM upserted
+	`, gids, tsArr).Scan(&newCount)
 	if err != nil {
 		return 0, err
-	}
-
-	// Upsert
-	tag, err := d.pool.Exec(ctx, `
-		INSERT INTO user_favorites (gid, favorited_at)
-		SELECT v.gid, COALESCE((ts.val)::timestamptz, NOW())
-		FROM unnest($1::bigint[]) AS v(gid)
-		JOIN eh_galleries g ON g.gid = v.gid
-		LEFT JOIN (
-			SELECT * FROM unnest($1::bigint[], $2::text[]) AS t(gid, val)
-		) ts ON ts.gid = v.gid
-		ON CONFLICT (gid) DO UPDATE SET favorited_at = EXCLUDED.favorited_at
-	`, gids, tsArr)
-	if err != nil {
-		return 0, err
-	}
-
-	// New = total affected - previously existing
-	totalAffected := int(tag.RowsAffected())
-	newCount := totalAffected - existingCount
-	if newCount < 0 {
-		newCount = 0
 	}
 	return newCount, nil
 }
@@ -475,9 +452,14 @@ func (d *DB) CleanupStaleFavorites(ctx context.Context, allGIDs []int64) (int, e
 		return int(tag.RowsAffected()), nil
 	}
 
+	// Listed old versions keep their latest version's favorite.
 	tag, err := d.pool.Exec(ctx, `
 		DELETE FROM user_favorites
-		WHERE gid NOT IN (SELECT unnest($1::bigint[]))
+		WHERE gid NOT IN (
+			SELECT COALESCE(m.latest_gid, t.gid)
+			FROM unnest($1::bigint[]) AS t(gid)
+			LEFT JOIN gallery_version_map m ON m.old_gid = t.gid
+		)
 		  AND gid IN (SELECT gid FROM eh_galleries WHERE is_active = TRUE)
 	`, allGIDs)
 	if err != nil {
@@ -486,6 +468,8 @@ func (d *DB) CleanupStaleFavorites(ctx context.Context, allGIDs []int64) (int, e
 	return int(tag.RowsAffected()), nil
 }
 
+// GetNonExistingGIDs returns the gids that are neither stored nor known old
+// versions (gallery_version_map).
 func (d *DB) GetNonExistingGIDs(ctx context.Context, gids []int64) ([]int64, error) {
 	if len(gids) == 0 {
 		return nil, nil
@@ -494,6 +478,7 @@ func (d *DB) GetNonExistingGIDs(ctx context.Context, gids []int64) ([]int64, err
 		SELECT v.gid FROM unnest($1::bigint[]) AS v(gid)
 		LEFT JOIN eh_galleries g ON g.gid = v.gid
 		WHERE g.gid IS NULL
+		  AND NOT EXISTS (SELECT 1 FROM gallery_version_map m WHERE m.old_gid = v.gid)
 	`, gids)
 	if err != nil {
 		return nil, err

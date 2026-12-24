@@ -157,8 +157,8 @@ func (w *refreshDetailWorker) Timeout(*river.Job[RefreshDetailArgs]) time.Durati
 }
 
 // backgroundWorkers counts the goroutines runRiver starts next to River:
-// embeddings, gallery grouper and tag translation sync.
-const backgroundWorkers = 3
+// embeddings, gallery grouper, tag translation sync and version resolver.
+const backgroundWorkers = 4
 
 func (s *Scheduler) runRiver(ctx context.Context) {
 	if err := s.migrateRiver(ctx); err != nil {
@@ -186,6 +186,10 @@ func (s *Scheduler) runRiver(ctx context.Context) {
 	}()
 	go func() {
 		worker.RunTagTranslationSync(workerCtx, s.db)
+		done <- struct{}{}
+	}()
+	go func() {
+		worker.RunVersionResolver(workerCtx, s.db, s.client, s.signals.ProfileUpdate)
 		done <- struct{}{}
 	}()
 

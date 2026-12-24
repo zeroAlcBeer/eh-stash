@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -107,6 +108,12 @@ func (c *Client) FetchPage(ctx context.Context, pageURL string) (string, string,
 	return body, result, err
 }
 
+// PostAPI posts a JSON request to the site's api.php (e.g. gdata) with the
+// same rate limiting, egress mode and ban detection as FetchPage.
+func (c *Client) PostAPI(ctx context.Context, payload []byte) (string, string, error) {
+	return c.fetchWithMode(ctx, http.MethodPost, c.cfg.ExBaseURL+"/api.php", payload, c.currentMode(), true)
+}
+
 func (c *Client) ProbeAccess(ctx context.Context, mode egress.Mode) error {
 	body, result, err := c.fetchPageWithMode(ctx, c.cfg.ExBaseURL, mode, false)
 	if err != nil {
@@ -163,11 +170,19 @@ func (c *Client) BanProbe(ctx context.Context) (bool, error) {
 }
 
 func (c *Client) fetchPageWithMode(ctx context.Context, pageURL string, mode egress.Mode, report bool) (string, string, error) {
+	return c.fetchWithMode(ctx, http.MethodGet, pageURL, nil, mode, report)
+}
+
+func (c *Client) fetchWithMode(ctx context.Context, method, pageURL string, payload []byte, mode egress.Mode, report bool) (string, string, error) {
 	if err := c.limiter.Acquire(ctx); err != nil {
 		return "", ResultError, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", pageURL, nil)
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, pageURL, reqBody)
 	if err != nil {
 		return "", ResultError, err
 	}
@@ -176,10 +191,13 @@ func (c *Client) fetchPageWithMode(ctx context.Context, pageURL string, mode egr
 			req.Header.Set(k, v)
 		}
 	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 
 	resp, err := c.do(req, mode)
 	if err != nil {
-		wrapped := fmt.Errorf("HTTP GET %s: %w", pageURL, err)
+		wrapped := fmt.Errorf("HTTP %s %s: %w", method, pageURL, err)
 		if report {
 			c.reportFailure(mode, classifyErr(wrapped), wrapped)
 		}
@@ -206,8 +224,8 @@ func (c *Client) fetchPageWithMode(ctx context.Context, pageURL string, mode egr
 		return "", ResultBanned, nil
 	}
 
-	// Sad Panda / blank page
-	if resp.StatusCode == 200 && len(body) < 100 && !strings.Contains(body, "<") {
+	// Sad Panda / blank page. API responses are short JSON, not HTML.
+	if method == http.MethodGet && resp.StatusCode == 200 && len(body) < 100 && !strings.Contains(body, "<") {
 		err := fmt.Errorf("sad panda or blank response")
 		if report {
 			c.reportFailure(mode, egress.ErrKindParse, err)
