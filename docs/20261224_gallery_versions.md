@@ -59,8 +59,10 @@ versions.
    chain is unknown (`parent_gid` set, `first_gid` empty) and for a version
    marked replaced. Migration 020 queues the existing ones (13,330 rows, 534
    gdata requests).
-2. **Check** (all modes except `off`). The worker sends one gdata request per
-   pass, about every 10 s through the shared rate limiter, and records
+2. **Check** (all modes except `off`). The worker sends at most one EH
+   request (gdata, or else one latest-version fetch) per 10 s through the
+   shared rate limiter; database-only work (merges of stored chains, check
+   cleanup) runs without that gap. It records
    `first_gid` and `current_gid`. Failed lookups back off (10 min, doubling,
    capped at 24 h) and become `blocked` after 6 attempts.
 3. **Merge** (`apply` only). For each ready chain the target is the largest
@@ -95,7 +97,7 @@ Comments of old versions are not carried over; they are dropped with the row.
 |---|---|
 | `mode` | `off`, `dry_run` (default after migration 020: checks only, nothing fetched or deleted), `apply` |
 | `archive` | `true` (default): archive rows before deleting them |
-| `apply_limit` | optional: merge at most this many chains, then set `mode` back to `dry_run` |
+| `apply_limit` | optional: number of chains whose data may change (old rows deleted or latest version stored); then `mode` goes back to `dry_run`. Chains that only need their checks cleaned up and failed attempts do not count; a chain counts once, when it resolves |
 | `purge_archive_after` | optional ISO date: once passed, the worker empties the archive |
 
 ```sql
