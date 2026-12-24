@@ -14,9 +14,11 @@ import (
 )
 
 const (
-	// versionRequestGap spaces gdata / detail requests so the shared rate
-	// limiter keeps serving the sync tasks.
+	// versionRequestGap spaces EH requests (gdata, latest-version detail
+	// pages) so the shared rate limiter keeps serving the sync tasks.
+	// Database-only work is not throttled by it.
 	versionRequestGap = 10 * time.Second
+	versionDBGap      = 50 * time.Millisecond
 	versionIdle       = 5 * time.Minute
 	versionChainBatch = 20
 )
@@ -32,20 +34,33 @@ var errBanned = errors.New("IP temporarily banned")
 //     current_gid; nothing is fetched or deleted;
 //   - apply:   the same, then merge ready chains. A missing latest version is
 //     fetched and validated first; if that fails, the old versions stay and
-//     the chain is retried with backoff. With apply_limit set, at most that
-//     many chains are merged before the mode returns to dry_run.
+//     the chain is retried with backoff. With apply_limit set, the mode
+//     returns to dry_run after that many chains changed data (see
+//     versionPass).
+//
+// At most one EH request is sent per versionRequestGap; passes that only
+// touch the database follow each other after versionDBGap.
 //
 // The archive is emptied once purge_archive_after has passed.
 func RunVersionResolver(ctx context.Context, database *db.DB, httpClient *client.Client, profileCh chan<- struct{}) {
 	slog.Info("[VERS ] version resolver started")
+	var lastRequest time.Time
 	for {
-		busy, err := versionPass(ctx, database, httpClient, profileCh)
-		if err != nil && ctx.Err() == nil {
-			slog.Error("[VERS ] pass failed", "error", err)
+		allowRequest := time.Since(lastRequest) >= versionRequestGap
+		r, err := versionPass(ctx, database, httpClient, profileCh, allowRequest)
+		if r.requested {
+			lastRequest = time.Now()
 		}
 		wait := versionIdle
-		if busy && err == nil {
-			wait = versionRequestGap
+		switch {
+		case err != nil:
+			if ctx.Err() == nil {
+				slog.Error("[VERS ] pass failed", "error", err)
+			}
+		case r.dbWork:
+			wait = versionDBGap
+		case r.requested || r.requestWaiting:
+			wait = max(versionDBGap, versionRequestGap-time.Since(lastRequest))
 		}
 		select {
 		case <-ctx.Done():
@@ -56,12 +71,25 @@ func RunVersionResolver(ctx context.Context, database *db.DB, httpClient *client
 	}
 }
 
-// versionPass runs one gdata request and, in apply mode, one batch of chain
-// merges. busy reports whether there was work, so the caller polls again soon.
-func versionPass(ctx context.Context, database *db.DB, httpClient *client.Client, profileCh chan<- struct{}) (bool, error) {
+// passResult tells RunVersionResolver when to run the next pass.
+type passResult struct {
+	requested      bool // an EH request was sent
+	requestWaiting bool // work was left because no EH request was allowed
+	dbWork         bool // chains were processed without an EH request
+}
+
+// versionPass runs at most one EH request (a gdata lookup, or else one
+// latest-version fetch) and, in apply mode, a batch of chain merges.
+//
+// apply_limit counts chains whose data changed: old rows were deleted or the
+// latest version was fetched and stored. A chain is counted once, when it is
+// resolved; a chain that only had its checks cleaned up, or that failed and
+// will be retried, is not counted.
+func versionPass(ctx context.Context, database *db.DB, httpClient *client.Client, profileCh chan<- struct{}, allowRequest bool) (passResult, error) {
+	var r passResult
 	settings, err := database.LoadVersionMergeSettings(ctx)
 	if err != nil {
-		return false, err
+		return r, err
 	}
 	if settings.PurgeArchiveAfter != nil && time.Now().After(*settings.PurgeArchiveAfter) {
 		if n, err := database.PurgeVersionArchive(ctx); err != nil {
@@ -71,52 +99,90 @@ func versionPass(ctx context.Context, database *db.DB, httpClient *client.Client
 		}
 	}
 	if settings.Mode == db.VersionModeOff {
-		return false, nil
+		return r, nil
 	}
 
-	checked, err := checkVersions(ctx, database, httpClient)
-	if err != nil {
-		return false, err
+	if allowRequest {
+		checked, err := checkVersions(ctx, database, httpClient)
+		if err != nil {
+			return r, err
+		}
+		r.requested = checked > 0
+	} else {
+		pending, err := database.PendingVersionChecks(ctx, 1)
+		if err != nil {
+			return r, err
+		}
+		r.requestWaiting = len(pending) > 0
 	}
 	if settings.Mode != db.VersionModeApply {
-		return checked > 0, nil
+		return r, nil
 	}
 
-	limit := versionChainBatch
+	remaining := -1 // no apply_limit
 	if settings.ApplyLimit != nil {
 		if *settings.ApplyLimit <= 0 {
-			return checked > 0, database.ConsumeVersionApplyLimit(ctx, 0)
+			return r, database.ConsumeVersionApplyLimit(ctx, 0)
 		}
-		limit = min(limit, *settings.ApplyLimit)
+		remaining = *settings.ApplyLimit
 	}
-	chains, err := database.ReadyVersionChains(ctx, limit)
+	chains, err := database.ReadyVersionChains(ctx, versionChainBatch)
 	if err != nil {
-		return false, err
+		return r, err
 	}
-	merged, favMoved, done := 0, 0, 0
+	allowFetch := allowRequest && !r.requested
+	processed, changed, merged, favMoved := 0, 0, 0, 0
 	for _, firstGID := range chains {
 		if err := ctx.Err(); err != nil {
-			return false, err
+			return r, err
 		}
-		res, err := resolveChain(ctx, database, httpClient, firstGID, settings.Archive)
-		if errors.Is(err, errBanned) {
-			slog.Warn("[VERS ] banned, merges paused until the next pass")
+		if remaining >= 0 && changed >= remaining {
 			break
+		}
+		plan, err := database.PlanVersionChain(ctx, firstGID)
+		if err != nil {
+			return r, err
+		}
+		fetched := false
+		if !plan.LatestInDB {
+			if !allowFetch {
+				r.requestWaiting = true
+				continue
+			}
+			allowFetch = false
+			r.requested = true
+			err = storeLatest(ctx, database, httpClient, plan)
+			if errors.Is(err, errBanned) {
+				slog.Warn("[VERS ] banned, merges paused until the next pass")
+				break
+			}
+			fetched = err == nil
+		} else {
+			r.dbWork = true
+		}
+		processed++
+		var res db.VersionMergeResult
+		if err == nil {
+			res, err = database.MergeVersionChain(ctx, plan.FirstGID, plan.LatestGID, settings.Archive)
 		}
 		if err != nil {
 			slog.Warn("[VERS ] chain kept, will retry", "first_gid", firstGID, "error", err)
 			if derr := database.DeferVersionChain(ctx, firstGID, err.Error()); derr != nil {
-				return false, derr
+				return r, derr
 			}
 			continue
 		}
+		if len(res.Merged) > 0 || fetched {
+			changed++
+			slog.Info("[VERS ] chain merged", "first_gid", firstGID, "latest_gid", plan.LatestGID,
+				"old_gids", res.Merged, "latest_fetched", fetched, "favorites_moved", res.FavoritesMoved)
+		}
 		merged += len(res.Merged)
 		favMoved += res.FavoritesMoved
-		done++
 	}
-	if settings.ApplyLimit != nil && done > 0 {
-		if err := database.ConsumeVersionApplyLimit(ctx, done); err != nil {
-			return false, err
+	if settings.ApplyLimit != nil && changed > 0 {
+		if err := database.ConsumeVersionApplyLimit(ctx, changed); err != nil {
+			return r, err
 		}
 	}
 
@@ -135,10 +201,11 @@ func versionPass(ctx context.Context, database *db.DB, httpClient *client.Client
 		default:
 		}
 	}
-	if len(chains) > 0 {
-		slog.Info("[VERS ] merge batch", "chains", len(chains), "old_versions_removed", merged, "favorites_moved", favMoved)
+	if changed > 0 {
+		slog.Info("[VERS ] merge batch", "chains_processed", processed, "chains_changed", changed,
+			"old_versions_removed", merged, "favorites_moved", favMoved)
 	}
-	return checked > 0 || len(chains) > 0, nil
+	return r, nil
 }
 
 // checkVersions sends one gdata request for up to 25 due checks and records
@@ -203,29 +270,6 @@ func checkVersions(ctx context.Context, database *db.DB, httpClient *client.Clie
 		return 0, err
 	}
 	return len(pending), nil
-}
-
-// resolveChain stores the chain's latest version if needed and merges the
-// older ones into it.
-func resolveChain(ctx context.Context, database *db.DB, httpClient *client.Client, firstGID int64, archive bool) (db.VersionMergeResult, error) {
-	plan, err := database.PlanVersionChain(ctx, firstGID)
-	if err != nil {
-		return db.VersionMergeResult{}, err
-	}
-	if !plan.LatestInDB {
-		if err := storeLatest(ctx, database, httpClient, plan); err != nil {
-			return db.VersionMergeResult{}, err
-		}
-	}
-	res, err := database.MergeVersionChain(ctx, plan.FirstGID, plan.LatestGID, archive)
-	if err != nil {
-		return res, err
-	}
-	if len(res.Merged) > 0 {
-		slog.Info("[VERS ] chain merged", "first_gid", firstGID, "latest_gid", plan.LatestGID,
-			"old_gids", res.Merged, "favorites_moved", res.FavoritesMoved)
-	}
-	return res, nil
 }
 
 // storeLatest fetches the latest version's detail page and stores it. Old
